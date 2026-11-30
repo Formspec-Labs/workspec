@@ -7633,6 +7633,22 @@
         ],
         "type": "object"
       },
+      "PendingCommandResponse": {
+        "description": "Points to the receipt for a pending accepted command.",
+        "properties": {
+          "acceptedCommandRef": {
+            "type": "string"
+          },
+          "receiptUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "acceptedCommandRef",
+          "receiptUrl"
+        ],
+        "type": "object"
+      },
       "PerInstanceCorrelationResult": {
         "additionalProperties": false,
         "description": "Per-instance result of a correlation-keyed event fan-out (Kernel S9.4). Records the outcome the server reached against one related instance when a single submitted event was fanned out across the correlation group. `status` is closed-no-extension because the fan-out outcome space is normative — the kernel either evaluated, refused, or skipped the related instance, and inventing a fourth outcome would create a rival case-truth semantics the platform thesis rejects.",
@@ -8460,6 +8476,7 @@
         "description": "Existing command purposes that can own a protected person receipt.",
         "enum": [
           "workflow-manage",
+          "case-event-append",
           "task-submit",
           "task-draft",
           "task-dismiss",
@@ -11920,6 +11937,13 @@
             }
           },
           "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingCommandResponse"
+                }
+              }
+            },
             "description": "Accepted execution is unresolved within its original window.",
             "headers": {
               "Cache-Control": {
@@ -11971,8 +11995,28 @@
               }
             }
           },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Accepted command reference not found.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "Original window expired without a confirmed commit.",
+            "description": "Original window expired or the case event settled with a conflict.",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -11985,7 +12029,7 @@
             }
           },
           "503": {
-            "description": "Protected receipt owner unavailable.",
+            "description": "Protected receipt owner unavailable or the integrity substrate refused the case event.",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -14193,28 +14237,108 @@
                 }
               }
             },
-            "description": "Case-ledger event append receipt"
+            "description": "Case-ledger event append receipt",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "202": {
-            "description": "Original accepted append is pending; follow its receiptUrl"
+            "description": "Original accepted append is pending; follow its receiptUrl",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
-            "description": "Invalid event contract, unregistered literal or missing Idempotency-Key"
+            "description": "Invalid event contract, unregistered literal or missing Idempotency-Key",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Authentication required"
+            "description": "Authentication required",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
-            "description": "Caller lacks append eligibility or the case relationship"
+            "description": "Caller lacks append eligibility or the case relationship",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Case ledger not found"
+            "description": "Case ledger not found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "409": {
-            "description": "The Idempotency-Key names another request, or the original window expired"
+            "description": "The Idempotency-Key names another request, or the original window expired",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The integrity substrate refused the append, or the durable owner is unavailable"
+            "description": "The integrity substrate refused the append, or the durable owner is unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -16238,7 +16362,7 @@
             }
           },
           "409": {
-            "description": "The process is not suspended (`WOS-1409`)",
+            "description": "Resume requires a suspended or stalled process (`WOS-1409`)",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -20556,6 +20680,26 @@
               }
             },
             "description": "Response committed.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingCommandResponse"
+                }
+              }
+            },
+            "description": "Original submission is pending. Follow its receipt URL.",
             "headers": {
               "Cache-Control": {
                 "schema": {
