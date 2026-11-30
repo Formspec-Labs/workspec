@@ -2420,13 +2420,13 @@ fn migration_pin_changed_input() -> MigrationPinChangedInput<'static> {
         prior_pin_set: serde_json::json!({
             "formspec.definitionVersion": "1.0.0",
             "wos.$wosWorkflowVersion": "1.0",
-            "trellis.envelopeVersion": "1.0",
+            "trellis.envelopeVersion": "phase-1",
             "trellis.conformanceClass": "B"
         }),
         new_pin_set: serde_json::json!({
             "formspec.definitionVersion": "1.1.0",
             "wos.$wosWorkflowVersion": "1.0",
-            "trellis.envelopeVersion": "1.0",
+            "trellis.envelopeVersion": "phase-1",
             "trellis.conformanceClass": "B"
         }),
         authorizing_actor_id: "platform-admin-1",

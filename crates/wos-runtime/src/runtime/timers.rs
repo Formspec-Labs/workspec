@@ -11,7 +11,7 @@ use chrono::DateTime;
 use wos_core::business_calendar::{
     BusinessCalendarDocument, BusinessCalendarError, next_business_moment,
 };
-use wos_core::instance::{PendingEvent, WorkflowProcess};
+use wos_core::instance::{PendingEvent, PendingEventOrigin, WorkflowProcess};
 use wos_core::timer::{Timer, max_tolerance_ms, tolerance_to_iso};
 use wos_core::{ProvenanceKind, ProvenanceRecord};
 
@@ -41,11 +41,16 @@ pub(super) fn materialize_due_timers(
 
     let mut provenance = Vec::new();
     for timer in due {
-        provenance.push(ProvenanceRecord::timer_fired(
-            &minter,
-            &timer.timer_id,
-            &timer.event,
-        ));
+        let mut fired = ProvenanceRecord::timer_fired(&minter, &timer.timer_id, &timer.event);
+        let origin = timer.origin_transition_record_id.map(|transition_id| {
+            fired.data.as_mut().expect("timer firing has data")["transitionRecordId"] =
+                serde_json::json!(transition_id);
+            PendingEventOrigin {
+                action_record_id: fired.id.clone(),
+                transition_record_id: Some(transition_id),
+            }
+        });
+        provenance.push(fired);
         let deadline_ms = parse_timestamp(&timer.deadline)?;
         let lateness_ms = now_ms.saturating_sub(deadline_ms);
         let max_tolerance = max_tolerance_ms(timer.duration_ms.unwrap_or(0));
@@ -59,7 +64,7 @@ pub(super) fn materialize_due_timers(
             ));
         }
         instance.pending_events.push(PendingEvent {
-            origin: None,
+            origin,
             event: timer.event.clone(),
             actor_id: None,
             data: Some(serde_json::json!({ "timerId": timer.timer_id })),
@@ -111,6 +116,7 @@ pub(super) fn timer_to_state(
 
     let state = wos_core::instance::TimerState {
         timer_id: timer.id.clone(),
+        origin_transition_record_id: timer.origin_transition_record_id.clone(),
         deadline: format_timestamp(deadline_ms)?,
         absolute_deadline: timer.absolute_deadline,
         event: timer.fires_event.clone(),

@@ -1273,11 +1273,10 @@ fn check_notice_individualized_for_rights_typed(
     if kernel.impact_level != Some(ImpactLevel::RightsImpacting) {
         return;
     }
-    let Some(key) = policy
+    let Some(adverse) = policy
         .due_process
         .as_ref()
         .and_then(|due| due.adverse_decision_policy.as_ref())
-        .and_then(|adverse| adverse.notice_template_key.as_deref())
     else {
         return;
     };
@@ -1286,17 +1285,43 @@ fn check_notice_individualized_for_rights_typed(
         .get("targetWorkflow")
         .and_then(Value::as_str)
         .unwrap_or("");
-    for (name, template) in notification_templates_for_workflow(project, target) {
-        if name != key {
-            continue;
-        }
-        for issue in wos_core::model::notice_requirements::adverse_notice_template_issues(template)
-        {
-            diagnostics.push(LintDiagnostic::t2_warning(
-                "G-003",
-                "/governance/dueProcess/adverseDecisionPolicy/noticeTemplateKey",
-                format!("selected adverse notice template {issue}"),
+    let mut selected = Vec::new();
+    let path = "/governance/dueProcess/adverseDecisionPolicy";
+    if let Some(key) = &adverse.notice_template_key {
+        selected.push((key.as_str(), None, format!("{path}/noticeTemplateKey")));
+    }
+    if let Some(localized) = &adverse.notice_locale_selection {
+        for (language, variant) in &localized.templates_by_language {
+            let language = language.replace('~', "~0").replace('/', "~1");
+            selected.push((
+                variant.template_key.as_str(),
+                Some(variant.locale.as_str()),
+                format!("{path}/noticeLocaleSelection/templatesByLanguage/{language}"),
             ));
+        }
+    }
+    let templates = notification_templates_for_workflow(project, target);
+    for (key, locale, path) in selected {
+        for (name, template) in &templates {
+            if *name != key {
+                continue;
+            }
+            if locale.is_some_and(|locale| template["localeRef"] != locale) {
+                diagnostics.push(LintDiagnostic::t2_error(
+                    "G-063",
+                    &path,
+                    "Selected adverse notice locale differs from the Delivery template.",
+                ));
+            }
+            for issue in
+                wos_core::model::notice_requirements::adverse_notice_template_issues(template)
+            {
+                diagnostics.push(LintDiagnostic::t2_warning(
+                    "G-003",
+                    &path,
+                    format!("selected adverse notice template {issue}"),
+                ));
+            }
         }
     }
 }

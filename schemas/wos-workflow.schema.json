@@ -6144,15 +6144,17 @@
         },
         "trellis.envelopeVersion": {
           "type": "string",
-          "minLength": 1,
-          "description": "Pinned Trellis envelope version controlling canonical bytes / signing layout.",
-          "examples": [
-            "1.0",
-            "1.2"
+          "description": "Pinned Trellis envelope phase controlling canonical bytes and signing layout.",
+          "enum": [
+            "phase-1",
+            "phase-2",
+            "phase-3",
+            "phase-4"
           ],
-          "x-wos": {
-            "openStringKind": "identifier"
-          }
+          "examples": [
+            "phase-1",
+            "phase-2"
+          ]
         },
         "trellis.conformanceClass": {
           "type": "string",
@@ -6172,7 +6174,7 @@
         {
           "formspec.definitionVersion": "1.0.0",
           "wos.$wosWorkflowVersion": "1.0",
-          "trellis.envelopeVersion": "1.0",
+          "trellis.envelopeVersion": "phase-1",
           "trellis.conformanceClass": "core"
         }
       ]
@@ -6511,13 +6513,13 @@
               "priorPinSet": {
                 "formspec.definitionVersion": "1.0.0",
                 "wos.$wosWorkflowVersion": "1.0",
-                "trellis.envelopeVersion": "1.0",
+                "trellis.envelopeVersion": "phase-1",
                 "trellis.conformanceClass": "core"
               },
               "newPinSet": {
                 "formspec.definitionVersion": "1.1.0",
                 "wos.$wosWorkflowVersion": "1.0",
-                "trellis.envelopeVersion": "1.0",
+                "trellis.envelopeVersion": "phase-1",
                 "trellis.conformanceClass": "core+aead"
               }
             }
@@ -7637,6 +7639,24 @@
                 ],
                 "additionalProperties": true,
                 "properties": {
+                  "caseId": {
+                    "type": "string",
+                    "description": "Case ledger identifier of the failed commit attempt."
+                  },
+                  "intendedRecordId": {
+                    "type": "string",
+                    "description": "Original provenance record identifier when one was prepared."
+                  },
+                  "firstAttemptAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Physical time the first observed commit attempt started."
+                  },
+                  "lastAttemptAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Physical time the most recent observed commit attempt settled."
+                  },
                   "targetEventHash": {
                     "type": "string",
                     "pattern": "^[a-f0-9]{64}$",
@@ -7813,13 +7833,13 @@
             "priorPinSet": {
               "formspec.definitionVersion": "1.0.0",
               "wos.$wosWorkflowVersion": "1.0",
-              "trellis.envelopeVersion": "1.0",
+              "trellis.envelopeVersion": "phase-1",
               "trellis.conformanceClass": "core"
             },
             "newPinSet": {
               "formspec.definitionVersion": "1.1.0",
               "wos.$wosWorkflowVersion": "1.0",
-              "trellis.envelopeVersion": "1.0",
+              "trellis.envelopeVersion": "phase-1",
               "trellis.conformanceClass": "core+aead"
             },
             "authorizingActorId": "platform-migration-officer",
@@ -8361,6 +8381,38 @@
             "openStringKind": "tagLabel"
           }
         },
+        "noticeLocaleSelection": {
+          "type": "object",
+          "description": "Selects one adverse notice template from the exact language of the original admitted case data.",
+          "additionalProperties": false,
+          "required": ["caseStatePointer", "templatesByLanguage"],
+          "properties": {
+            "caseStatePointer": {
+              "type": "string",
+              "pattern": "^(?:/(?:[^~/]|~[01])+)+$",
+              "description": "JSON pointer to the language in the original admitted initial case data.",
+              "examples": ["/preferredLanguage"]
+            },
+            "templatesByLanguage": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "pattern": "^\\S+$" },
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["locale", "templateKey"],
+                "properties": {
+                  "locale": { "type": "string", "minLength": 1 },
+                  "templateKey": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          },
+          "examples": [{
+            "caseStatePointer": "/preferredLanguage",
+            "templatesByLanguage": {"en": {"locale": "en-US", "templateKey": "adverseDecisionNoticeEnUS"}}
+          }]
+        },
         "explanationLevel": {
           "type": "string",
           "enum": [
@@ -8398,10 +8450,12 @@
         ]
       },
       "then": {
-        "required": [
-          "noticeTemplateKey"
+        "anyOf": [
+          { "required": ["noticeTemplateKey"] },
+          { "required": ["noticeLocaleSelection"] }
         ]
-      }
+      },
+      "not": { "required": ["noticeTemplateKey", "noticeLocaleSelection"] }
     },
     "AppealMechanism": {
       "type": "object",

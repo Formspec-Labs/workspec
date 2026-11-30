@@ -424,6 +424,10 @@ pub enum RuntimeError {
     #[error(transparent)]
     CustodyAppend(#[from] CustodyAppendError),
 
+    /// A custody append was refused or a dependency was unavailable.
+    #[error(transparent)]
+    AppendFailure(#[from] crate::AppendFailure),
+
     /// A bounded native due-process operation refused admission.
     #[error("native due-process refused: {0:?}")]
     Governance(wos_core::model::due_process::RefusalCode),
@@ -3128,6 +3132,7 @@ mod tests {
                 "$formspecIntakeHandoff": "1.0",
                 "handoffId": handoff_id,
                 "initiationMode": "publicIntake",
+                "definitionRef": {"url": "urn:test:intake-form", "version": "2.0.0"},
             }),
             actor_id: Some("intake-service".to_string()),
             governed_case_ref: Some(case_ref.to_string()),
@@ -3975,6 +3980,7 @@ mod tests {
                     AutoCreatePublicIntakePolicy.evaluate_intake_acceptance(context)?;
                 decision.creation = Some(crate::ProcessCreationSnapshot {
                     reference_due_process: None,
+                    original_adverse_notice_language: None,
                     actor_bindings: None,
                     process_id: "forged".into(),
                     case_ledger_id: "forged".into(),
@@ -4796,6 +4802,12 @@ mod tests {
             .iter()
             .find(|record| record.record_kind == ProvenanceKind::CaseCreated)
             .expect("case created provenance");
+        let pin = serde_json::json!({"formspec":{"definitionVersion":"2.0.0"},
+            "wos":{"$wosWorkflowVersion":"1.0"},
+            "trellis":{"envelopeVersion":"phase-1","conformanceClass":"Core"}});
+        for opening_fact in [&provenance[0], intake_accepted, case_created] {
+            assert_eq!(opening_fact.data.as_ref().unwrap()["pin"], pin);
+        }
         assert_eq!(case_created.actor_id.as_deref(), Some("intake-service"));
         assert_eq!(case_created.actor_type.as_deref(), Some("system"));
         assert_eq!(case_created.lifecycle_state.as_deref(), Some("open"));
@@ -12347,6 +12359,8 @@ mod tests {
             let original = runtime.store.load_record(&id).unwrap();
             let timer = &original.process.timers[0];
             let capture = wos_core::timer::Timer {
+                origin_transition_record_id: None,
+                creation_record_id: None,
                 id: timer.timer_id.clone(),
                 created_at_ms: timer.created_at_ms.unwrap(),
                 deadline_ms: parse_timestamp(&timer.deadline).unwrap(),
@@ -12621,7 +12635,29 @@ mod tests {
         runtime.service = Box::new(service);
         let id = stack_common_typeid::testing::fixture_minter().mint_process_id();
         let case = stack_common_typeid::testing::fixture_minter().mint_case_ledger_id();
-        let result=runtime.accept_intake_handoff_with_allocation("formspec",IntakeAcceptanceRequest{actor_bindings:None,document:serde_json::json!({"handoffId":"governed-init","initiationMode":"publicIntake"}),actor_id:Some("actor:human:initiator".into()),governed_case_ref:Some(format!("urn:wos:{case}")),governed_case_definition:Some(IntakeCaseDefinition{definition_url:"urn:test:governed-intake-init".into(),definition_version:"1.0.0".into()}),initial_case_state:Some(serde_json::json!({"retained":true}))},Some(crate::intake::ProcessAllocation{process_id:id.clone(),case_ledger_id:case,tenant:stack_common_typeid::Tenant::of(&id).unwrap().to_string()}));
+        let result = runtime.accept_intake_handoff_with_allocation(
+            "formspec",
+            IntakeAcceptanceRequest {
+                actor_bindings: None,
+                document: serde_json::json!({
+                    "handoffId": "governed-init",
+                    "initiationMode": "publicIntake",
+                    "definitionRef": {"url": "urn:test:governed-intake-form", "version": "2.0.0"}
+                }),
+                actor_id: Some("actor:human:initiator".into()),
+                governed_case_ref: Some(format!("urn:wos:{case}")),
+                governed_case_definition: Some(IntakeCaseDefinition {
+                    definition_url: "urn:test:governed-intake-init".into(),
+                    definition_version: "1.0.0".into(),
+                }),
+                initial_case_state: Some(serde_json::json!({"retained": true})),
+            },
+            Some(crate::intake::ProcessAllocation {
+                process_id: id.clone(),
+                case_ledger_id: case,
+                tenant: stack_common_typeid::Tenant::of(&id).unwrap().to_string(),
+            }),
+        );
         assert!(
             matches!(result, Err(RuntimeError::GovernancePolicy(_))),
             "{result:?}"

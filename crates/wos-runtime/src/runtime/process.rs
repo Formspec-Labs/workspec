@@ -42,9 +42,9 @@ pub enum StatusUse {
 }
 
 /// Whether `status` admits `operation` (Kernel S11.3, S11.5): suspend needs `active`, resume
-/// needs `suspended`, terminate needs `active` or `suspended`; a suspended instance evaluates
-/// nothing but may queue; a completed or otherwise final instance admits nothing. Other
-/// statuses keep every operation. Records of work already committed (custody receipts,
+/// needs `suspended` or `stalled`, terminate needs `active` or `suspended`; a suspended instance evaluates
+/// nothing but may queue. Stalled instances also queue without evaluating. A completed
+/// or otherwise final instance admits nothing. Records of work already committed (custody receipts,
 /// presentation outcomes) are not operations on the instance and are never gated.
 #[must_use]
 pub fn status_admits(status: InstanceStatus, operation: StatusUse) -> bool {
@@ -52,8 +52,9 @@ pub fn status_admits(status: InstanceStatus, operation: StatusUse) -> bool {
     match (status, operation) {
         (InstanceStatus::Active, StatusUse::Lifecycle(control)) => control != Control::Resume,
         (InstanceStatus::Suspended, StatusUse::Lifecycle(control)) => control != Control::Suspend,
+        (InstanceStatus::Stalled, StatusUse::Lifecycle(Control::Resume)) => true,
         (_, StatusUse::Lifecycle(_)) => false,
-        (InstanceStatus::Suspended, use_) => matches!(use_, StatusUse::Queue),
+        (InstanceStatus::Suspended | InstanceStatus::Stalled, use_) => matches!(use_, StatusUse::Queue),
         (
             InstanceStatus::Completed
             | InstanceStatus::Terminated
@@ -62,7 +63,7 @@ pub fn status_admits(status: InstanceStatus, operation: StatusUse) -> bool {
             | InstanceStatus::Expired,
             _,
         ) => false,
-        (InstanceStatus::Active | InstanceStatus::Migrating | InstanceStatus::Stalled, _) => true,
+        (InstanceStatus::Active | InstanceStatus::Migrating, _) => true,
     }
 }
 
@@ -306,6 +307,7 @@ impl WosRuntime {
             actor_bindings,
             initial_initiating_actor_id,
             None,
+            None,
         )
     }
     pub(super) fn create_process_with_intake_admission(
@@ -315,6 +317,7 @@ impl WosRuntime {
         actor_bindings: Option<Vec<wos_core::instance::HumanActorBinding>>,
         initial_initiating_actor_id: Option<&str>,
         intake: Option<&crate::intake::IntakeAcceptanceRequest>,
+        case_open_pin: Option<&serde_json::Value>,
     ) -> Result<WorkflowProcess, RuntimeError> {
         let now_ms = self.clock.now_ms();
         let now_iso = format_timestamp(now_ms)?;
@@ -418,6 +421,12 @@ impl WosRuntime {
             &definition_version,
         )?;
         self.validate_governance_selection(&kernel)?;
+        let original_adverse_notice_language = self
+            .generic_governance
+            .as_ref()
+            .map(|selected| selected.policy.capture_original_notice_language(initial_case_state.as_ref()))
+            .transpose()?
+            .flatten();
         let mut evaluator = Evaluator::with_temporal_context(
             kernel.clone(),
             &minter,
@@ -523,14 +532,19 @@ impl WosRuntime {
             &kernel,
             &record.process,
         )?;
+        if let (Some(pin), Some(first)) = (case_open_pin, appended_provenance.first_mut()) {
+            super::intake::apply_case_open_pin(first, pin)?;
+        }
         stamp_provenance(&mut appended_provenance, &now_iso);
         record.process.provenance_position = appended_provenance.len() as u64;
         record.provenance_log.extend(appended_provenance);
         // Capture once in the same atomic write as the created process and tasks.
-        record.creation = Some(crate::intake::ProcessCreationSnapshot::capture(
+        let mut creation = crate::intake::ProcessCreationSnapshot::capture(
             &record.process,
             &kernel,
-        )?);
+        )?;
+        creation.original_adverse_notice_language = original_adverse_notice_language;
+        record.creation = Some(creation);
         if let Some(cap) = self.reference_due_process.as_ref() {
             let (raw, execution) = super::governance::admission::validate(cap, &kernel)
                 .map_err(RuntimeError::Governance)?;
@@ -711,6 +725,7 @@ impl WosRuntime {
             Control::Terminate => InstanceStatus::Terminated,
         };
         if control == Control::Resume {
+            record.process.stalled_since = None;
             record.process.resumed_at = Some(now_iso.clone());
         }
         super::provenance::populate_process_provenance_fields(

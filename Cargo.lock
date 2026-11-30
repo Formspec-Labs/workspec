@@ -1155,7 +1155,7 @@ checksum = "9f1f227452a390804cdb637b74a86990f2a7d7ba4b7d5693aac9b4dd6defd8d6"
 
 [[package]]
 name = "fel-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "indexmap 2.14.0",
  "intl_pluralrules",
@@ -1253,7 +1253,7 @@ dependencies = [
 
 [[package]]
 name = "formspec-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "fel-core",
@@ -1266,7 +1266,7 @@ dependencies = [
 
 [[package]]
 name = "formspec-eval"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "fancy-regex 0.14.0",
@@ -1283,7 +1283,7 @@ dependencies = [
 
 [[package]]
 name = "formspec-lint"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "csscolorparser",
@@ -5148,12 +5148,15 @@ dependencies = [
 name = "trellis-verify-wos"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "chrono",
  "ciborium",
  "hex",
  "integrity-bundle",
  "integrity-canonical",
  "integrity-cbor",
  "integrity-cose",
+ "integrity-signature",
  "integrity-verify",
  "serde",
  "serde_json",
@@ -6273,6 +6276,7 @@ dependencies = [
  "stack-common-typeid",
  "thiserror 2.0.18",
  "trellis-service-client",
+ "trellis-verify-wos",
  "utoipa",
  "wos-core",
  "wos-runtime",

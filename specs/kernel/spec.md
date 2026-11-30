@@ -1394,7 +1394,7 @@ A `callback` binding models a long-running external interaction: the workflow se
 
 An `invokeService` action for a deferred binding MUST declare `callbackPhase: "outbound"` or `callbackPhase: "inbound"`. This property MUST NOT appear on other actions or refer to non-callback bindings. Explicit phase determines the action role; a CloudEvent in an initiating outbound action does not silently turn that action into receipt processing. Unsupported declarations, including unreachable lifecycle actions, MUST fail before external effects.
 
-An outbound action MUST save the callback registration and its `pendingOutboundEvents` request in the same process update, keyed by the exact subject. The request MUST retain actual process definition URL/version, binding ID, invocation ID, subject, native CloudEvent JSON and the single typed binding snapshot. Invocation sequence MUST be monotonic and retry-stable; a failed save MUST NOT consume its identity. Pending and historical subjects MUST NOT be reused for a new deferred firing. The native `callbackPending` provenance witness MUST retain the original request. Missing process maps mean empty and missing `nextDeferredCallbackSequence` means zero; explicit portable fields follow the owning WOS Process schema.
+An outbound action MUST save the callback registration and its `pendingOutboundEvents` request in the same process update, keyed by the exact subject. The request MUST retain actual process definition URL/version, binding ID, invocation ID, subject, native CloudEvent JSON and the single typed binding snapshot. Invocation sequence MUST be monotonic and retry-stable; a failed save MUST NOT consume its identity. Pending and historical subjects MUST NOT be reused for a new deferred firing. The native `callbackPending` provenance witness MUST retain the original request. When an actual transition executed the outbound action, the witness also retains its `transitionRecordId`. Native timers retain the transition that started the timer when one exists. See §16.8.1. Missing process maps mean empty and missing `nextDeferredCallbackSequence` means zero; explicit portable fields follow the owning WOS Process schema.
 
 Inbound admission MUST check native event syntax, known subject, exact original binding/definition interpretation, expected event type and a receipt event ID distinct from the original invocation ID. All mappings MUST validate before case mutation or removal of either half. A rejected, unknown, mismatched, repeated or drifted receipt MUST NOT map data, consume pending work, invoke another provider, or emit a business wake-up. A matching admitted receipt MUST save mapping, pair removal and a `callbackReceived` witness correlated to the original invocation atomically. Host provider authentication, source authority and receipt qualification remain separate obligations; CloudEvent syntax alone proves none of them.
 
@@ -2032,11 +2032,22 @@ suspended migrating  (processEvent, advanceTime)
 | `active` | `migrating` | `migrate` (during migration) |
 | `active` | `completed` | Lifecycle reaches a top-level final state. |
 | `active` | `terminated` | `terminate` |
+| `active` | `stalled` | The durable owner's retry budget expires (ADR 0070). |
 | `suspended` | `active` | `resume` |
+| `stalled` | `active` | Authorized `resume` clears `stalledSince` and allows replay of the retained logical work. |
 | `migrating` | `active` | Migration completes. |
 | `suspended` | `terminated` | `terminate` |
 
 An instance in `completed` or `terminated` status MUST NOT accept any further operations except read-only queries. Attempting to process an event on a completed or terminated instance is a conformance error.
+
+A stalled instance MAY retain newly queued events. It MUST preserve its configuration
+and MUST NOT evaluate events, act on tasks, or migrate while it awaits operator recovery.
+The transition to `stalled` MUST atomically retain a `commitAttemptFailure` Facts-tier record
+with the failed operation identity and the observed attempt count and times. If preparation
+produced a provenance identifier, the failure MUST retain that identifier. An authorized
+resume permits a bounded retry of the original accepted operation using its original
+idempotency identity.
+
 
 ---
 
@@ -2411,7 +2422,7 @@ The EventQueue is a logical abstraction -- implementations MAY use an in-process
 
 Error conditions: `queueUnavailable`.
 
-#### 16.8.1 Native emitted-event origin
+#### 16.8.1 Native event origin
 
 When present, `origin` MUST be an object with nonblank record identifiers. Explicit null values MUST be rejected; omitted origin and omitted transition references retain their distinct meaning.
 
@@ -2426,9 +2437,13 @@ Direct initial process entry has no transition association. Actual anonymous
 transitions inside a compound `foreach` body retain `$bodyAuto` records with
 `<foreach-state>:body:<substate>` labels and distinct record IDs per iteration.
 Their transition actions, source exit and destination entry emissions name
-that internal transition, including during initial evaluation. Origin references MUST NOT
-be inferred for older retained events or non-emit producers. External enqueue
-callers MUST NOT supply native origin references.
+that internal transition, including during initial evaluation.
+
+When a transition starts a timer, the timer retains its exact
+`originTransitionRecordId`. The `TimerFired` record retains the same ID as
+`data.transitionRecordId` and the emitted event's `origin` names that firing
+and transition. Origin references MUST NOT be inferred for older retained events.
+External enqueue callers MUST NOT supply native origin references.
 
 **Composition.** Origin refers to the same process's separate retained
 provenance log. It does not grant read or action authority, change the event

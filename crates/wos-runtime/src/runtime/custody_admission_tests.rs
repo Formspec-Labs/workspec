@@ -164,10 +164,19 @@ impl SubstrateClient for AlteredResultClient {
     ) -> Result<SubstrateAppendResult, StackError> {
         let scope = request.scope.clone();
         let mut result = self.inner.append_event(request).await?;
-        if self.alteration == "append" {
-            return Err(StackError::unavailable("network outcome unknown"));
-        }
         match self.alteration {
+            "append" => return Err(StackError::unavailable("network outcome unknown")),
+            "timeout" => return Err(StackError::new(
+                stack_common_error::ErrorCode::new("INFRA-5041").unwrap(),
+                axum::http::StatusCode::GATEWAY_TIMEOUT,
+                "append deadline",
+            )),
+            "malformed" => return Err(StackError::new(
+                stack_common_error::ErrorCode::new("INFRA-5021").unwrap(),
+                axum::http::StatusCode::BAD_GATEWAY,
+                "append acknowledgment could not be decoded",
+            )),
+            "refused" => return Err(StackError::bad_request("append refused")),
             "namespace" => {
                 result.checkpoint_ref =
                     format!("trellis://{}/checkpoints/cp", test_ledger("another-ledger"))
@@ -201,6 +210,37 @@ impl SubstrateClient for AlteredResultClient {
         _scope: &LedgerScope,
     ) -> Result<serde_json::Value, StackError> {
         unreachable!("not used")
+    }
+}
+
+#[tokio::test]
+async fn custody_append_classifies_service_failures_without_stamping_receipts() {
+    use TrellisCustodyAppendStage::{Append, ResultValidation};
+    for (alteration, stage, retry_reason) in [
+        ("timeout", Append, Some(AppendRetryReason::Timeout)),
+        ("malformed", ResultValidation, Some(AppendRetryReason::MalformedAcknowledgment)),
+        ("append", Append, Some(AppendRetryReason::DependencyUnavailable)),
+        ("refused", Append, None),
+    ] {
+        let context = test_context(fixture_minter().mint_case_ledger_id());
+        let mut runtime = RecordingDurableRuntime::new(test_input(&context));
+        let client = AlteredResultClient { inner: Default::default(), alteration };
+        let handler = AdmissionHandler::default();
+        let failure = routed_appender(&client)
+            .append_window_with_handler(&mut runtime, &handler, "process-1", 0, 25, context)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.stage, stage);
+        match (retry_reason, failure.error) {
+            (Some(expected), RuntimeError::AppendFailure(AppendFailure::Retryable { reason, .. })) =>
+                assert_eq!(reason, expected),
+            (None, RuntimeError::AppendFailure(AppendFailure::Terminal { reason, .. })) =>
+                assert_eq!(reason, AppendTerminalReason::AppendRefused),
+            (_, error) => panic!("{alteration}: unexpected failure {error}"),
+        }
+        assert!(failure.acknowledged_outcome.is_none());
+        assert_eq!(*handler.calls.lock().unwrap(), vec!["before"]);
+        assert!(runtime.applied.lock().unwrap().is_empty());
     }
 }
 

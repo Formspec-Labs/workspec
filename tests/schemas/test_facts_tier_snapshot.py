@@ -178,13 +178,13 @@ _VALID_SEED_DATA_BY_KIND = {
         "priorPinSet": {
             "formspec.definitionVersion": "1.0.0",
             "wos.$wosWorkflowVersion": "1.0",
-            "trellis.envelopeVersion": "1.0",
+            "trellis.envelopeVersion": "phase-1",
             "trellis.conformanceClass": "core",
         },
         "newPinSet": {
             "formspec.definitionVersion": "1.1.0",
             "wos.$wosWorkflowVersion": "1.0",
-            "trellis.envelopeVersion": "1.0",
+            "trellis.envelopeVersion": "phase-1",
             "trellis.conformanceClass": "core+aead",
         },
         "authorizingActorId": "platform-migration-officer",

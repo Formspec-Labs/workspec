@@ -197,6 +197,43 @@ impl QualifiedGovernancePolicy {
                 && clock["dateDecisionSha256"] == date,
             "original physical observation or qualified clock decision differs",
         )?;
+        let proposal_content_sha256 = if let Some((proposal, content)) =
+            self.localized_notice_for_outbound(prior, &input.outbound, false)?
+        {
+            require(
+                input.request.message.language == content.locale
+                    && input.request.message.subject == content.subject
+                    && input.request.message.text_body == proposal.human_readable,
+                "original localized notice differs from the retained proposal",
+            )?;
+            Some(proposal.content_sha256)
+        } else {
+            self.legacy_proposal_digest(prior, &input)?
+        };
+        Ok(CapturedGovernanceNotice {
+            process_id: prior.process.process_id.clone(),
+            case_ledger_id: prior.process.case_ledger_id.clone(),
+            binding_id: outbound.binding_id.clone(),
+            intent_id: input.request.intent_id.clone(),
+            attempt_id: input.request.attempt_id.clone(),
+            callback_record_ref: input.callback_record_ref.clone(),
+            callback_data_sha256: stack_common_hash::canonical_json_hash(callback)
+                .map_err(|_| refused("callback cannot canonicalize"))?,
+            date_decision_sha256: date,
+            governed_sent_at: sent.into(),
+            human_readable: input.request.message.text_body.clone(),
+            proposal_content_sha256,
+            selected_policy_fingerprint: self.fingerprint.clone(),
+            requirement: *requirement,
+            send_input: input,
+        })
+    }
+
+    fn legacy_proposal_digest(
+        &self,
+        prior: &RuntimeRecord,
+        input: &CapturedNoticeSendInput,
+    ) -> Result<Option<String>, RuntimeError> {
         let mut proposals = Vec::new();
         for record in &prior.provenance_log {
             if record.record_kind != ProvenanceKind::ReasoningTierRecorded {
@@ -225,27 +262,11 @@ impl QualifiedGovernancePolicy {
             .rules
             .due_process
             .as_ref()
-            .is_some_and(|binding| binding.notice_binding_id == outbound.binding_id);
+            .is_some_and(|binding| binding.notice_binding_id == input.outbound.event.binding_id);
         require(
             proposals.len() <= 1 && (!adverse || proposals.len() == 1),
             "original notice proposal missing or ambiguous",
         )?;
-        Ok(CapturedGovernanceNotice {
-            process_id: prior.process.process_id.clone(),
-            case_ledger_id: prior.process.case_ledger_id.clone(),
-            binding_id: outbound.binding_id.clone(),
-            intent_id: input.request.intent_id.clone(),
-            attempt_id: input.request.attempt_id.clone(),
-            callback_record_ref: input.callback_record_ref.clone(),
-            callback_data_sha256: stack_common_hash::canonical_json_hash(callback)
-                .map_err(|_| refused("callback cannot canonicalize"))?,
-            date_decision_sha256: date,
-            governed_sent_at: sent.into(),
-            human_readable: input.request.message.text_body.clone(),
-            proposal_content_sha256: proposals.pop(),
-            selected_policy_fingerprint: self.fingerprint.clone(),
-            requirement: *requirement,
-            send_input: input,
-        })
+        Ok(proposals.pop())
     }
 }

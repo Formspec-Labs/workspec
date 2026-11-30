@@ -1315,6 +1315,37 @@ fn g003_operational_impact_skips_check() {
 }
 
 #[test]
+fn g063_localized_notice_resolves_the_exact_delivery_locale() {
+    let mut kernel = base_kernel();
+    kernel["impactLevel"] = json!("rights-impacting");
+    let mut gov = base_governance();
+    gov["dueProcess"] = json!({"adverseDecisionPolicy": {
+        "noticeRequired": true, "noticeLocaleSelection": {
+            "caseStatePointer": "/preferredLanguage",
+            "templatesByLanguage": {"es-US":{"locale":"es-US","templateKey":"denialEs"}}
+        }
+    }});
+    let mut delivery = json!({"$wosDelivery":"1.0","targetWorkflow":"https://example.com/workflow/test",
+        "notifications":{"templates":{"denialEs":{"category":"adverse-decision","localeRef":"es-US",
+            "sections":[{"id":"determination"},{"id":"reasons"},{"id":"appealRights"},{"id":"appealInstructions"}]}}}});
+    let check = |delivery| {
+        lint_project_with_docs(vec![
+            ("kernel.json", kernel.clone()),
+            ("governance.json", gov.clone()),
+            ("delivery.json", delivery),
+        ])
+    };
+    assert!(!has_rule(&check(delivery.clone()), "G-063"));
+    delivery["notifications"]["templates"]["denialEs"]["localeRef"] = json!("en-US");
+    assert!(has_rule(&check(delivery.clone()), "G-063"));
+    delivery["notifications"]["templates"]
+        .as_object_mut()
+        .unwrap()
+        .remove("denialEs");
+    assert!(has_rule(&check(delivery), "G-063"));
+}
+
+#[test]
 fn g008_continuation_of_services_without_hold_tag_flagged() {
     // Use a kernel with NO hold-tagged state.
     let mut kernel = base_kernel();

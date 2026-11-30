@@ -225,6 +225,10 @@ pub struct AdverseDecisionPolicy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_template_key: Option<String>,
 
+    /// Exact original applicant language choices and their Delivery templates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_locale_selection: Option<AdverseNoticeLocaleSelection>,
+
     /// Required explanation level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub explanation_level: Option<ExplanationLevel>,
@@ -240,6 +244,26 @@ pub struct AdverseDecisionPolicy {
     /// Vendor extension values retained at their original x- keys.
     #[serde(default, flatten)]
     pub extensions: HashMap<String, serde_json::Value>,
+}
+
+/// Selects a notice template using the exact language supplied at process creation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdverseNoticeLocaleSelection {
+    /// JSON pointer into the original admitted initial case data.
+    pub case_state_pointer: String,
+    /// Maps original language values to reviewed Delivery variants.
+    pub templates_by_language: std::collections::BTreeMap<String, AdverseNoticeLocaleTemplate>,
+}
+
+/// Exact locale and Delivery template key for one original language value.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdverseNoticeLocaleTemplate {
+    /// Locale used in the selected Delivery template and outgoing message.
+    pub locale: String,
+    /// Key in the selected Delivery sidecar's template map.
+    pub template_key: String,
 }
 
 /// Notice timing relative to adverse decision.

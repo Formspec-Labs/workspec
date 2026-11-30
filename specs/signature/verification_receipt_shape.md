@@ -1,122 +1,67 @@
-# VerificationReceipt Production, Embedding Shape, and Failure Taxonomy Specification
+# Verification receipt production, custody, and failure codes
 
 **Status:** Ratified  
-**Date:** 2026-10-23  
-**Domain:** Signature / Governance / Cross-Stack  
-**Ticket:** fs-i5j7 (T4-SIG-RECEIPT-SHAPE-001)  
-**Parent Ticket:** fs-w0li (WOS-T4)  
-**Related ADRs:** ADR 0083, ADR 0085, ADR 0110, ADR 0111  
-**Unblocks:** Bundle 007, receipt-001, cert-001  
+**Ticket:** fs-i5j7 (T4-SIG-RECEIPT-SHAPE-001)
 
----
+## 1. Receipt and signing
 
-## 1. Executive Summary and Baseline Re-use
+The Formspec [VerificationReceipt schema](../../../formspec/schemas/verification-receipt.schema.json) defines the receipt body persisted in `AuthoredSignature.verificationReceipt`. Its required fields are `result`, `method`, `methodRegistryVersion`, `adapter`, `key`, and `verifiedAt`. It can include `context` and `receiptBytes`. The body describes the primitive verification result. The receipt signer is identified by the COSE key identifier, while the body's `key` identifies the key used to verify the original signature.
 
-This specification settles the production and embedding shape of the **`VerificationReceipt`**, establishing the remaining architecture required to close the Bundle 007 verification gate.
+For production issuance under [ADR 0111](../../../thoughts/archive/adr/0111-formspec-receipt-signing-posture.md), a deployment-class `ReceiptSigningKey` MUST be distinct from the `ResponseSigningKey` and the `SubstrateSigningKey`. Browser WebCrypto can verify receipts. Production receipt signing uses the deployment's `ReceiptSigner`. Trellis admission consumes the verified substrate proof under [ADR 0110](../../../thoughts/archive/adr/0110-formspec-trellis-signature-substrate-bridge.md).
 
-In accordance with **ADR 0111** (*receipt-signer-key-and-wire-shape*), this specification directly inherits and preserves the following accepted architectural decisions:
-1. **Deployment-Class Signing Key**: Receipts are signed by an authoritative deployment-class signing key (`deployment_receipt_key`), strictly isolated from personal user signing keys and server node identity keys.
-2. **Canonical JCS Preimage**: The receipt claims payload is serialized via the JSON Canonicalization Scheme (JCS, RFC 8785) before hashing, ensuring byte-level determinism across platforms.
-3. **Detached COSE_Sign1 Container**: The wire envelope is a detached `COSE_Sign1` object with protected headers declaring algorithm and key identifier.
-4. **Signer-Failure Behavior**: If receipt generation fails or times out, the signing ceremony is not failed if the primary signature act verified; instead, an incomplete receipt warning is logged and re-queued.
+The signer and verifier MUST use the `integrity-signature` canonical preimage helper with the Formspec domain, as selected by the Formspec Ring adapter. JCS is the JSON Canonicalization Scheme (RFC 8785).
 
-This specification completes the decisions left open by ADR 0111:
-- The exact canonical receipt payload schema.
-- Certificate / UCA placement and embedding locations.
-- The complete normative Verifier Failure Taxonomy.
-
----
-
-## 2. Canonical VerificationReceipt Schema
-
-### 2.1 Receipt Wire Format (Detached COSE_Sign1)
-A `COSE_Sign1` structure (RFC 9052):
-- **Protected Header**:
-  - `alg` (label 1): Algorithm ID (e.g. `EdDSA` = -8, `ES256` = -7)
-  - `kid` (label 4): Deployment key identifier
-  - `typ` (label 16): `"application/vnd.wos.receipt+cbor"`
-- **Payload**: Canonical JCS-encoded JSON bytes of `VerificationReceiptPayload`.
-- **Signature**: Detached raw signature bytes computed over `Sig_structure`.
-
-### 2.2 Canonical JSON Payload (`VerificationReceiptPayload`)
-
-```json
-{
-  "$schema": "https://specs.formspec.org/schemas/v1/verification-receipt.schema.json",
-  "receiptVersion": "1.0.0",
-  "receiptId": "urn:uuid:8e03e41b-417e-4074-9f44-8cbefd0e2e50",
-  "issuedAt": "2026-10-23T06:40:00.000Z",
-  "issuer": {
-    "issuerId": "urn:wos:deployment:us-east-prod",
-    "keyClass": "deployment_receipt_key",
-    "keyId": "key_deploy_2026_q4"
-  },
-  "verifiedAct": {
-    "actId": "act_applicant_001",
-    "signerIdentity": "did:wos:usr_jane_doe_481",
-    "assertedRole": "applicant",
-    "signatureAlgorithm": "Ed25519",
-    "signerKeyId": "key_ed_982",
-    "signedAt": "2026-10-23T05:45:00.000Z",
-    "payloadDigest": "sha256:4a3b8c7d6e5f...",
-    "claimsDigest": "sha256:8b7a6c5d4e3f...",
-    "verificationOutcome": "valid"
-  },
-  "ledgerContext": {
-    "streamId": "case_fl_2026_0981",
-    "sequenceNumber": 42,
-    "entryHash": "sha256:1a2b3c4d5e6f..."
-  }
-}
+```text
+UTF8("formspec.verification.receipt.v1") || 0x00 || JCS(receipt without receiptBytes)
 ```
 
----
+`receiptBytes` is standard base64 of the returned COSE_Sign1 bytes. The COSE payload slot is null. The verifier supplies the canonical preimage as the detached payload in the COSE signature check. The protected header is the three-entry map from [ADR 0109](../../../thoughts/archive/adr/0109-stack-protected-header-dispatch-consolidation.md), with algorithm (label `1`), key identifier (label `4`), and the receipt-signing method URI (label `-65540`). Receipt methods use the `urn:formspec:receipt-method:` namespace.
 
-## 3. Certificate and UCA Embedding Location
+The [Posture Declaration](../../../thoughts/archive/adr/0090-stack-posture-declaration-object.md) sets `receiptSigningRequired`. Admission MUST refuse when that posture requires a receipt and the receipt is missing, unsigned, or fails verification. When a signer is configured for issuance, any signing failure, timeout, unavailable key, or failure to produce the required bytes MUST surface as `VerifierError::Internal` and stop issuance and admission. An unsigned verification result is available only from a verifier-only path where the posture permits it.
 
-### 3.1 Certificate of Completion (COC) Embedding
-1. **JSON / CBOR Proof Export Bundles**:
-   - Receipts are stored in the export root under `064-verification-receipts.cbor`.
-   - Each receipt record embeds the detached `COSE_Sign1` container along with its parsed canonical payload.
-2. **Human-Facing Rendered Certificates (PDF / HTML)**:
-   - Rendered Certificates of Completion include a dedicated normative section titled **"Custodial Verification & Receipt Proofs"**.
-   - Each entry displays:
-     - Receipt UUID and Issuance Timestamp.
-     - Issuer Key Identifier and Deployment Class.
-     - SHA-256 Digest of the receipt payload.
-     - Direct Universal Certificate Authority (UCA) verification URL and Scannable QR Code.
+## 2. Certificate and user-content attestation
 
-### 3.2 UCA (Universal Certificate Authority) Locator Seam
-- UCA endpoints resolve receipt validity:
-  `https://{tenant_domain}/.well-known/uca/receipts/{receipt_id}`
-- Response returns the raw detached `COSE_Sign1` bytes and public certificate chain of the deployment receipt key.
+A user-content attestation (UCA) is the Trellis `trellis.user-content-attestation.v1` record defined in [Trellis Core](../../../trellis/specs/trellis-core.md). In a Formspec signing flow requiring UCA corroboration, the verifier MUST resolve and verify the anchored UCA and check that it corroborates the exact Formspec `signatureValue` bytes for the same signing act. The response proof hash and `signedPayload.digest` remain separate commitments and MUST be checked independently.
 
----
+Under [Trellis ADR 0007 as amended by ADR 0090](../../../trellis/thoughts/adr/0007-certificate-of-completion-composition.md), the certificate's signature-event entry is the authoritative certificate placement. For a receipt-bearing act, that entry MUST carry the exact issued COSE_Sign1 receipt bytes alongside the signing-event and UCA references. The bytes MUST equal the decoded `receiptBytes` from the canonical receipt body resolved for that same act. The offline export MUST make the body available through the exact signed Response proof bound to that entry, so the verifier can reconstruct the detached preimage without network access. A verifier MUST reject missing or ambiguous required references, mismatched bindings, and divergent receipt bytes. The deployment receipt signature, the original signature, and UCA corroboration are each verified under their respective trust rules.
 
-## 4. Verifier Failure Taxonomy
+The existing certificate catalog, `065-certificates-of-completion.cbor`, is derived from certificate events and bound to the export manifest per Trellis Core §18 and §19. Rendered certificates report the verifier's findings for the bound entries. The anchored signature-event entry supplies the receipt bytes for certificate verification.
 
-The table below enumerates all standardized verifier failure codes:
+## 3. Verifier failure codes
 
-| Failure Code | Severity | Description | Remediable? |
-|--------------|----------|-------------|-------------|
-| `SIGNATURE_MALFORMED` | Fatal | Signature byte length or ASN.1 / COSE encoding corrupted | No |
-| `SIGNATURE_CRYPTOGRAPHICALLY_INVALID` | Fatal | Signature does not mathematically verify against public key and digest | No |
-| `DIGEST_PAYLOAD_MISMATCH` | Fatal | Signed payload digest does not equal SHA-256 of actual payload bytes | No |
-| `KEY_NOT_FOUND` | Error | Signer key identifier is missing from key registry | Yes (Registry sync) |
-| `KEY_EXPIRED` | Error | Signer key was beyond validity period at `signedAt` instant | No |
-| `KEY_REVOKED` | Fatal | Signer key has an active revocation record prior to signing instant | No |
-| `ALGORITHM_UNSUPPORTED` | Error | Algorithm is disallowed by current tenant security policy | Yes (Policy update) |
-| `ASSURANCE_FLOOR_NOT_MET` | Error | Signing act failed required authentication / hardware posture floor | Yes (Step-up auth) |
-| `ROLE_MISMATCH` | Error | Signer identity lacks the required workflow role for this transition | Yes (Re-assign) |
-| `INTENT_REJECTED` | Error | Declared intent does not match transition requirement | Yes (Re-author) |
-| `CLOCK_SKEW_EXCEEDED` | Warning | Signer clock drifted beyond max allowable tolerance (default 5s) | Advisory/Policy |
-| `SIGNER_FAILURE` | Warning | Transient fault while signing the receipt itself; act valid, receipt deferred | Yes (Retry) |
+These codes classify failures for WOS admission and relying-party proof reports. They are distinct from the Formspec receipt's three `result` values (`verified`, `failed`, `unsupported`) and the existing WOS `SignatureAdmissionFailed` reason vocabulary. A failing primitive, binding, or policy check blocks admission under the declared posture. An advisory is permitted only when the governing policy permits the observed condition. When several checks fail, report each failure the available evidence supports. Preserve the original typed error or finding as diagnostic detail.
 
----
+| Code | Severity | Condition |
+| --- | --- | --- |
+| `SIGNATURE_MALFORMED` | fatal | The authored signature cannot be decoded under its declared method. |
+| `SIGNATURE_CRYPTOGRAPHICALLY_INVALID` | fatal | The authored signature fails the primitive verification check. |
+| `DIGEST_PAYLOAD_MISMATCH` | fatal | The recomputed signed payload digest or response proof hash differs from its bound value. Identify which commitment failed. |
+| `METHOD_UNREGISTERED` | error | The declared method has no entry in the applicable registry version. |
+| `ALGORITHM_UNSUPPORTED` | error | The registered method cannot be verified by the configured adapter. |
+| `ALGORITHM_DISALLOWED` | error | The declared posture excludes the method or algorithm. |
+| `KEY_REFERENCE_UNSUPPORTED` | error | The configured resolver cannot interpret the key reference. |
+| `KEY_NOT_FOUND` | error | The key cannot be resolved from the applicable trusted material. |
+| `KEY_NOT_YET_VALID` | fatal | The key's validity interval has not started at the applicable signing time. |
+| `KEY_EXPIRED` | fatal | The signing time falls after the key's validity interval. |
+| `KEY_REVOKED` | fatal | The key was revoked at the applicable signing time. |
+| `ASSURANCE_FLOOR_NOT_MET` | error | Evidence falls below the declared assurance floor. |
+| `ROLE_MISMATCH` | error | The verified actor lacks the required workflow role. |
+| `INTENT_REJECTED` | error | The signing intent fails the workflow or posture requirement. |
+| `CLOCK_SKEW_EXCEEDED` | error | The timestamp exceeds the tolerance in the applicable policy. |
+| `EVIDENCE_MISSING` | error | Required signature, proof, registry, or trust evidence is unavailable. |
+| `EVIDENCE_DIVERGENCE` | fatal | Signed and active evidence or independently verified outcomes disagree. |
+| `RECEIPT_MISSING` | error | The posture requires the receipt body or its signed bytes and they are absent. |
+| `RECEIPT_MALFORMED` | fatal | The receipt body or its COSE structure violates the applicable shape. |
+| `RECEIPT_SIGNATURE_INVALID` | fatal | The receipt fails cryptographic verification with the reconstructed Formspec preimage. |
+| `RECEIPT_BINDING_MISMATCH` | fatal | Receipt bytes, result, key class, or references disagree with the verified signing act or certificate row. |
+| `UCA_MISSING` | error | Required UCA evidence cannot be resolved uniquely. |
+| `UCA_CORROBORATION_FAILED` | fatal | Resolved UCA proof fails verification or fails to corroborate the original signature bytes. |
+| `ADAPTER_UNAVAILABLE` | error | The required verifier or key resolver is unavailable. |
+| `SIGNER_FAILURE` | error | Required receipt issuance failed. The verifier returns `VerifierError::Internal`. |
+| `VERIFIER_INTERNAL` | error | The verifier failed internally before producing a defensible result. |
 
-## 5. Bundle 007 Conformance Gate
+Map `InvalidCoseEncoding`, `VerificationFailed`, `UnsupportedKeyRef`, and `MethodUnsupported` from `integrity-signature::VerifierError` to `SIGNATURE_MALFORMED`, `SIGNATURE_CRYPTOGRAPHICALLY_INVALID`, `KEY_REFERENCE_UNSUPPORTED`, and `ALGORITHM_UNSUPPORTED` respectively when checking an authored signature. Use typed registry, resolver, and posture evidence when available to distinguish the more specific causes. Classify `KeyResolution` as `KEY_NOT_FOUND` when the trusted key is unresolved and `ADAPTER_UNAVAILABLE` when the resolver is unavailable. Classify `Internal` by the failing operation so a `ReceiptSignerError` surfaces as `SIGNER_FAILURE`.
 
-To satisfy the Bundle 007 acceptance gate:
-1. `verification-receipt.cose` MUST be byte-populated using the canonical JCS payload signed by an Ed25519 or ES256 deployment key.
-2. The receipt MUST be referenced from the exported certificate document.
-3. Offline verifier test harnesses MUST verify both the primary signature and the verification receipt detached envelope.
+## 4. Bundle 007 conformance
+
+Bundle 007 MUST carry a real signed Response and detached `verification-receipt.cose` bytes. Its WOS affirmation, Trellis append, and exported certificate MUST preserve the same receipt bytes for the same act. The offline replay MUST verify the original signature, the receipt, the anchored UCA, the bound certificate, and response hash equality, and MUST refuse tampered bytes and incorrect references. The receipt issuance and certificate custody implementations are tracked in fs-m4v5 and fs-p92r.

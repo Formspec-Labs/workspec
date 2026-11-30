@@ -100,6 +100,14 @@ fn rig_created(
     raw: Value,
     policy: Option<QualifiedGovernancePolicy>,
 ) -> (WosRuntime, SharedInMemoryStore, String, Arc<AtomicUsize>) {
+    rig_created_with_state(raw, policy, json!({"photo":"retained-original-image"})).unwrap()
+}
+
+fn rig_created_with_state(
+    raw: Value,
+    policy: Option<QualifiedGovernancePolicy>,
+    initial_state: Value,
+) -> Result<(WosRuntime, SharedInMemoryStore, String, Arc<AtomicUsize>), RuntimeError> {
     let document: KernelDocument = serde_json::from_value(raw.clone()).unwrap();
     let store = SharedInMemoryStore::default();
     let effects = Arc::new(AtomicUsize::new(0));
@@ -142,19 +150,17 @@ fn rig_created(
             }
         })
         .collect();
-    let process = runtime
-        .create_process_with_actor_bindings(
-            CreateProcessRequest {
-                process_id: stack_common_typeid::testing::fixture_minter().mint_process_id(),
-                tenant: None,
-                definition_url: "urn:test:governance-real-drain".into(),
-                definition_version: "1.0.0".into(),
-                initial_case_state: Some(json!({"photo":"retained-original-image"})),
-            },
-            actor_bindings,
-        )
-        .unwrap();
-    (runtime, store, process.process_id, effects)
+    let process = runtime.create_process_with_actor_bindings(
+        CreateProcessRequest {
+            process_id: stack_common_typeid::testing::fixture_minter().mint_process_id(),
+            tenant: None,
+            definition_url: "urn:test:governance-real-drain".into(),
+            definition_version: "1.0.0".into(),
+            initial_case_state: Some(initial_state),
+        },
+        actor_bindings,
+    )?;
+    Ok((runtime, store, process.process_id, effects))
 }
 
 fn rig_selected(
@@ -2144,4 +2150,222 @@ fn observation_qualified_clock_decision_captures_adverse_notice_without_printed_
         true
     );
     assert_eq!(effects.load(Ordering::SeqCst), before + 1);
+}
+
+#[test]
+fn localized_adverse_notice_binds_exact_original_language_and_active_invocation() {
+    use wos_runtime::governance::{CapturedGovernanceEvidence, LocalizedNoticeContent};
+
+    let mut selection = serde_json::to_value(due_selection()).unwrap();
+    let adverse = &mut selection["kernel"]["governance"]["dueProcess"]["adverseDecisionPolicy"];
+    adverse.as_object_mut().unwrap().remove("noticeTemplateKey");
+    adverse["noticeLocaleSelection"] = json!({
+        "caseStatePointer": "/preferredLanguage",
+        "templatesByLanguage": {
+            "en": {"locale":"en-US","templateKey":"denialEn"},
+            "es-US": {"locale":"es-US","templateKey":"denialEs"}
+        }
+    });
+    let delivery = &mut selection["delivery"]["notifications"]["templates"];
+    delivery["denialEn"] = delivery["denial"].clone();
+    delivery["denialEn"]["localeRef"] = json!("en-US");
+    delivery["denialEs"] = delivery["denial"].clone();
+    delivery["denialEs"]["localeRef"] = json!("es-US");
+    delivery["denialEs"]["subject"] = json!("Decisión individual — {{caseId}}");
+    selection["integration"]["bindings"]["sendDenialNotice"]["dataMapping"] = json!({
+        "preferredLanguage":"caseFile.preferredLanguage",
+        "templateKey":"if caseFile.preferredLanguage = 'es-US' then 'denialEs' else 'denialEn'"
+    });
+    let selected: GovernancePolicySelection = serde_json::from_value(selection.clone()).unwrap();
+    let policy = QualifiedGovernancePolicy::qualify(selected.clone()).unwrap();
+    for initial in [
+        json!({}),
+        json!({"preferredLanguage":"en-GB"}),
+        json!({"preferredLanguage":"ES-us"}),
+    ] {
+        assert!(matches!(
+            rig_created_with_state(selected.kernel.clone(), Some(policy.clone()), initial),
+            Err(RuntimeError::GovernancePolicy(_))
+        ));
+    }
+    let mut bad = selection;
+    bad["delivery"]["notifications"]["templates"]["denialEs"]["localeRef"] = json!("en-US");
+    assert!(QualifiedGovernancePolicy::qualify(serde_json::from_value(bad).unwrap()).is_err());
+
+    for (language, locale, key) in [("en", "en-US", "denialEn"), ("es-US", "es-US", "denialEs")] {
+        let (mut runtime, store, id, _) = rig_created_with_state(
+            selected.kernel.clone(),
+            Some(policy.clone()),
+            json!({"photo":"retained-original-image","preferredLanguage":language}),
+        )
+        .unwrap();
+        let process = runtime.load_process(&id).unwrap();
+        runtime.submit_task_response(
+            &process.active_tasks[0].task_id,
+            integrity_canonical::ResponseJson::from_value(&json!({
+                "status":"completed","definitionUrl":"urn:test:review","definitionVersion":"1.0.0",
+                "data":{"approved":true,"governance":evidence()}
+            })).unwrap(),
+            "actor:human:reviewer-1",
+            Some("original-review"),
+        ).unwrap();
+        let proposal = proposal(&runtime.drain_once(&id).unwrap());
+        let prior = store.load_record(&id).unwrap();
+        let outbound = wos_runtime::DeferredOutboundEvent {
+            process_id: id.clone(),
+            event: prior
+                .process
+                .pending_outbound_events
+                .values()
+                .next()
+                .unwrap()
+                .clone(),
+        };
+        let (retained, content) = policy
+            .localized_notice_for_outbound(&prior, &outbound, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(content.locale, locale);
+        assert_eq!(content.template_key, key);
+        assert_eq!(
+            retained.human_readable.as_bytes(),
+            proposal.human_readable.as_bytes()
+        );
+        assert_eq!(
+            content.body_sha256,
+            stack_common_hash::sha256_prefixed(proposal.human_readable.as_bytes())
+        );
+        wos_events::NativeProvenanceEvent::from_record(
+            prior
+                .provenance_log
+                .iter()
+                .find(|entry| entry.record_kind == ProvenanceKind::ReasoningTierRecorded)
+                .unwrap(),
+        )
+        .unwrap();
+
+        let mut wrong_request = outbound.clone();
+        wrong_request.event.request["data"]["templateKey"] = json!("foreign");
+        assert!(
+            policy
+                .localized_notice_for_outbound(&prior, &wrong_request, true)
+                .is_err()
+        );
+        for mutation in [
+            "locale",
+            "caseLanguage",
+            "templateDigest",
+            "body",
+            "ambiguous",
+            "superseded",
+            "missing",
+        ] {
+            let mut corrupted = prior.clone();
+            let facts = corrupted
+                .provenance_log
+                .iter()
+                .find(|r| r.id == proposal.facts_record_ref)
+                .unwrap()
+                .clone();
+            let reason = corrupted
+                .provenance_log
+                .iter_mut()
+                .find(|r| r.record_kind == ProvenanceKind::ReasoningTierRecorded)
+                .unwrap();
+            let notice = &mut reason.data.as_mut().unwrap()["adverseNotice"];
+            match mutation {
+                "locale" => notice["machineReadable"]["delivery"]["locale"] = json!("fr"),
+                "caseLanguage" => corrupted.process.case_state["preferredLanguage"] = json!("fr"),
+                "templateDigest" => {
+                    notice["templateSha256"] = json!(format!("sha256:{}", "0".repeat(64)))
+                }
+                "body" => notice["humanReadable"] = json!("Rewritten message body"),
+                "ambiguous" => {
+                    let duplicate = reason.clone();
+                    corrupted.provenance_log.push(duplicate);
+                }
+                "superseded" => {
+                    let mut new = facts.clone();
+                    new.id = "later-determination".into();
+                    corrupted.provenance_log.push(new);
+                }
+                "missing" => {
+                    corrupted
+                        .creation
+                        .as_mut()
+                        .unwrap()
+                        .original_adverse_notice_language = None
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                policy
+                    .localized_notice_for_outbound(&corrupted, &outbound, true)
+                    .is_err(),
+                "{mutation}"
+            );
+        }
+        let mut input = notice_send_input(
+            outbound,
+            &proposal.human_readable,
+            1_799_999_999_000,
+            1_799_999_999_000,
+        );
+        let content: LocalizedNoticeContent =
+            serde_json::from_value(proposal.machine_readable["delivery"].clone()).unwrap();
+        input.request.message.language = content.locale;
+        input.request.message.subject = content.subject;
+        let mut outcome = serde_json::to_value(&input.outcome).unwrap();
+        let digest = input.request.request_sha256().unwrap();
+        outcome["requestSha256"] = json!(&digest);
+        outcome["messageId"] = json!(format!("<{}@example.invalid>", &digest[7..]));
+        input.outcome = serde_json::from_value(outcome.clone()).unwrap();
+        input.clock_decision.as_mut().unwrap()["outcomeSha256"] =
+            json!(stack_common_hash::canonical_json_hash(&outcome).unwrap());
+        let input = record_notice_callback(
+            &mut runtime,
+            &store,
+            &id,
+            input,
+            "denial.callback",
+            "urn:test:denial.accepted",
+            1_800_000_000_000,
+        );
+        assert!(matches!(
+            runtime.drain_once(&id),
+            Err(RuntimeError::GovernancePolicy(_))
+        ));
+        let receipt = policy
+            .capture_notice_send(&store.load_record(&id).unwrap(), input)
+            .unwrap();
+        runtime = runtime
+            .with_governance_policy(
+                policy.clone(),
+                CapturedGovernanceEvidence {
+                    decisions: vec![],
+                    notices: vec![receipt.clone(), receipt.clone()],
+                },
+                &[wos_core::model::notice_requirements::NoticeCapability::LocalSmtpTestCapture],
+            )
+            .unwrap();
+        assert!(matches!(
+            runtime.drain_once(&id),
+            Err(RuntimeError::GovernancePolicy(_))
+        ));
+        runtime = runtime
+            .with_governance_policy(
+                policy.clone(),
+                CapturedGovernanceEvidence {
+                    decisions: vec![],
+                    notices: vec![receipt],
+                },
+                &[wos_core::model::notice_requirements::NoticeCapability::LocalSmtpTestCapture],
+            )
+            .unwrap();
+        runtime.drain_once(&id).unwrap();
+        assert_eq!(
+            store.load_record(&id).unwrap().process.case_state["caseClosed"],
+            true
+        );
+    }
 }

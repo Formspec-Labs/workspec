@@ -145,6 +145,65 @@
     }
   },
   "$defs": {
+    "CaseOpenPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "formspec",
+        "wos",
+        "trellis"
+      ],
+      "properties": {
+        "formspec": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "definitionVersion"
+          ],
+          "properties": {
+            "definitionVersion": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          }
+        },
+        "wos": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "$wosWorkflowVersion"
+          ],
+          "properties": {
+            "$wosWorkflowVersion": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          }
+        },
+        "trellis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "envelopeVersion",
+            "conformanceClass"
+          ],
+          "properties": {
+            "envelopeVersion": {
+              "enum": [
+                "phase-1",
+                "phase-2",
+                "phase-3",
+                "phase-4"
+              ]
+            },
+            "conformanceClass": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          }
+        }
+      }
+    },
     "CaseCreatedRecord": {
       "type": "object",
       "description": "Shape constraint layered on Facts-tier provenance records that mark the governed-case boundary. The kernel reserves the `caseCreated` kind and the canonical event literal `wos.kernel.case_created`, and it requires the created governed-case reference in `data.caseRef` plus the durable case-ledger TypeID in `data.caseLedgerId`. The kernel does not freeze the rest of the binding-specific `data` keys; bindings may carry different evidence references inside `data` as long as the record still identifies the created governed case.",
@@ -379,6 +438,7 @@
       ],
       "additionalProperties": true,
       "properties": {
+        "pin": { "$ref": "#/$defs/CaseOpenPin" },
         "caseRef": {
           "type": "string",
           "minLength": 1,
@@ -476,6 +536,7 @@
       ],
       "additionalProperties": true,
       "properties": {
+        "pin": { "$ref": "#/$defs/CaseOpenPin" },
         "caseDisposition": {
           "type": "string",
           "enum": [

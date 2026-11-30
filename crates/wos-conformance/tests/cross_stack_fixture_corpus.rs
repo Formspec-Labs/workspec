@@ -8,6 +8,11 @@ use integrity_bundle_fixtures::{
     FixtureBundle, all_manifest_schema_paths, discover_bundles, validate_manifest_schema,
 };
 
+// Keep 001–008 exact until the shared README's 009/010 update lands in both consumers.
+// 009 has one IntakeAccepted fact attaching to the existing case. 010 has
+// IntakeAccepted followed by CaseCreated on the same case ledger and handoff.
+// Those facts, the canonical Formspec Response and the Trellis catalog's event
+// hash references belong to the same bundle. See formspec/tests/fixtures/cross-stack/README.md.
 const EXPECTED_BUNDLE_IDS: [&str; 8] = ["001", "002", "003", "004", "005", "006", "007", "008"];
 
 fn cross_stack_root() -> PathBuf {

@@ -374,3 +374,30 @@ fn migration_waits_for_queued_events_to_drain() {
         "1.1.0"
     );
 }
+
+#[test]
+fn stalled_process_resumes_the_retained_queue_and_clears_stalled_since() {
+    let mut runtime = runtime_with_kernels(vec![kernel("1.0.0", false), kernel("2.0.0", false)]);
+    let id = created(&mut runtime, "lc-stalled");
+    let mut saved = runtime.store.load_record(&id).unwrap();
+    saved.process.status = InstanceStatus::Stalled;
+    saved.process.stalled_since = Some("2026-11-01T00:00:00Z".into());
+    runtime.store.save_record(saved).unwrap();
+
+    runtime.enqueue_event(&id, event("advance")).unwrap();
+    assert_eq!(status_conflict(runtime.drain_once(&id)), "stalled");
+    assert_eq!(status_conflict(runtime.control_lifecycle(&id, LifecycleControl::Suspend, "op", None)), "stalled");
+    assert_eq!(status_conflict(runtime.control_lifecycle(&id, LifecycleControl::Terminate, "op", None)), "stalled");
+    assert!(!super::process::status_admits(InstanceStatus::Stalled, super::process::StatusUse::Migrate));
+
+    let recovered = runtime.control_lifecycle(&id, LifecycleControl::Resume, "op", None).unwrap();
+    assert_eq!(recovered.status, InstanceStatus::Active);
+    assert_eq!(recovered.stalled_since, None);
+    assert_eq!(recovered.pending_events.len(), 1);
+    assert!(recovered.resumed_at.is_some());
+    assert_eq!(runtime.drain_once(&id).unwrap().processed_event.as_deref(), Some("advance"));
+    let saved = runtime.store.load_record(&id).unwrap();
+    assert_eq!(saved.process.configuration, ["review"]);
+    assert_eq!(saved.provenance_log.iter().filter(|record|
+        record.record_kind == ProvenanceKind::InstanceResumed).count(), 1);
+}

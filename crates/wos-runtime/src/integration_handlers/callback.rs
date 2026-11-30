@@ -277,6 +277,9 @@ fn handle_outbound(
     });
     if deferred {
         pending_data["dispatchMode"] = serde_json::json!("deferred");
+        if let Some(transition_id) = &observed.transition_record_id {
+            pending_data["transitionRecordId"] = serde_json::json!(transition_id);
+        }
         pending_data["deferredRequest"] =
             serde_json::to_value(record.process.pending_outbound_events.get(&subject))
                 .map_err(|error| RuntimeError::Integration(error.to_string()))?;
@@ -402,6 +405,21 @@ fn handle_inbound(
     if let Some(obj) = received_data.as_object_mut() {
         obj.insert("correlationSubject".to_string(), serde_json::json!(subject));
         if deferred {
+            // Localized adverse effects consume the callback from this exact
+            // transition. Older invocations keep their original record shape.
+            if record.provenance_log.iter().any(|entry| {
+                entry.record_kind == ProvenanceKind::CallbackPending
+                    && entry.data.as_ref().is_some_and(|data| {
+                        data["subject"] == subject
+                            && data["invocationId"].as_str() == original_invocation.as_deref()
+                            && data.get("adverseProposalFactsRef").is_some()
+                    })
+            }) {
+                let transition = observed.transition_record_id.as_ref().ok_or_else(|| {
+                    RuntimeError::Integration("adverse notice callback transition missing".into())
+                })?;
+                obj.insert("transitionRecordId".into(), serde_json::json!(transition));
+            }
             obj.insert(
                 "invocationId".into(),
                 serde_json::json!(original_invocation),

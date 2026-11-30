@@ -175,6 +175,9 @@ pub struct ProcessCreationSnapshot {
     /// Immutable selected requirement for native due-process restore validation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_due_process: Option<DueProcessCreationWitness>,
+    /// Original admitted language for generic localized adverse notice policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_adverse_notice_language: Option<String>,
     /// Actual internal process identifier.
     pub process_id: String,
     /// Actual case ledger bound at creation.
@@ -303,6 +306,7 @@ impl ProcessCreationSnapshot {
         }
         let snapshot = Self {
             reference_due_process: None,
+            original_adverse_notice_language: None,
             process_id: process.process_id.clone(),
             case_ledger_id: process.case_ledger_id.clone(),
             tenant: process.tenant.clone(),

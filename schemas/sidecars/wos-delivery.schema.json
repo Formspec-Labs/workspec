@@ -527,6 +527,21 @@
       },
       "additionalProperties": false,
       "properties": {
+        "x-wos-timeoutExplanation": {
+          "type": "object",
+          "description": "Localized applicant copy for a native adverse notice based on a verified timeout. Available variables are responsePeriodDays, responseStartedAt, and responseDeadline.",
+          "additionalProperties": false,
+          "required": ["reason", "timelyCorrection", "excludedFactors"],
+          "properties": {
+            "reason": { "type": "string", "minLength": 1 },
+            "timelyCorrection": { "type": "string", "minLength": 1 },
+            "excludedFactors": {
+              "type": "object",
+              "description": "Localized counterfactual text keyed by each excluded factor in the selected timeout rule.",
+              "additionalProperties": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "category": {
           "type": "string",
           "enum": [

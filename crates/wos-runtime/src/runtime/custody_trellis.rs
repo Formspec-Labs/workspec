@@ -14,7 +14,7 @@
 use async_trait::async_trait;
 use trellis_service_client::{
     AppendActor, ComputeContext, LedgerScope, SubstrateAppendRequest, SubstrateAppendResult,
-    SubstrateClient, wos_provenance_append_request,
+    SubstrateClient, TrellisAppendFailureKind, wos_provenance_append_request,
 };
 use wos_events::custody::{
     CustodyAppendContext, CustodyAppendError, CustodyAppendInput, CustodyAppendReceipt,
@@ -23,6 +23,8 @@ use wos_events::{NativeProvenanceEvent, ProvenanceRecord, WOS_NATIVE_PROVENANCE_
 
 use crate::DurableRuntime;
 use crate::runtime::RuntimeError;
+
+use crate::{AppendFailure, AppendRetryReason, AppendTerminalReason};
 
 const IDEMPOTENCY_KEY_PREFIX: &str = "wos-runtime:provenance";
 
@@ -174,7 +176,14 @@ impl<'a> TrellisCustodyAppender<'a> {
         TrellisCustodyAppendFailure,
     > {
         let request = self.prepare_input(&input, ledger_scope).map_err(|error| {
-            TrellisCustodyAppendFailure::new(TrellisCustodyAppendStage::BeforeAppend, error)
+            TrellisCustodyAppendFailure::new(
+                TrellisCustodyAppendStage::BeforeAppend,
+                AppendFailure::Terminal {
+                    reason: AppendTerminalReason::InvalidRecord,
+                    detail: error.to_string(),
+                }
+                .into(),
+            )
         })?;
         let Some(request) = request else {
             return Ok(None);
@@ -188,17 +197,44 @@ impl<'a> TrellisCustodyAppender<'a> {
                 })?;
         }
         let result = self.client.append_event(request).await.map_err(|error| {
-            TrellisCustodyAppendFailure::new(
-                TrellisCustodyAppendStage::Append,
-                RuntimeError::Service(format!(
-                    "trellis custody append failed for record {}: {error}",
-                    input.record_id
-                )),
-            )
+            let detail = format!(
+                "trellis custody append failed for record {}: {error}",
+                input.record_id
+            );
+            let (stage, failure) = match TrellisAppendFailureKind::from_stack_error(&error) {
+                TrellisAppendFailureKind::Timeout => (TrellisCustodyAppendStage::Append, AppendFailure::Retryable {
+                    reason: AppendRetryReason::Timeout,
+                    detail,
+                }),
+                TrellisAppendFailureKind::MalformedResponse => (TrellisCustodyAppendStage::ResultValidation, AppendFailure::Retryable {
+                    reason: AppendRetryReason::MalformedAcknowledgment,
+                    detail,
+                }),
+                TrellisAppendFailureKind::Unavailable => (TrellisCustodyAppendStage::Append, AppendFailure::Retryable {
+                    reason: AppendRetryReason::DependencyUnavailable,
+                    detail,
+                }),
+                TrellisAppendFailureKind::Refused if error.status().as_u16() == 409 => (TrellisCustodyAppendStage::Append, AppendFailure::Terminal {
+                    reason: AppendTerminalReason::HashConflict,
+                    detail,
+                }),
+                _ => (TrellisCustodyAppendStage::Append, AppendFailure::Terminal {
+                    reason: AppendTerminalReason::AppendRefused,
+                    detail,
+                }),
+            };
+            TrellisCustodyAppendFailure::new(stage, failure.into())
         })?;
         validate_trellis_result_for_scope(&input, &result, ledger_scope, handler.is_some())
             .map_err(|error| {
-                TrellisCustodyAppendFailure::new(TrellisCustodyAppendStage::ResultValidation, error)
+                TrellisCustodyAppendFailure::new(
+                    TrellisCustodyAppendStage::ResultValidation,
+                    AppendFailure::Retryable {
+                        reason: AppendRetryReason::MalformedAcknowledgment,
+                        detail: error.to_string(),
+                    }
+                    .into(),
+                )
             })?;
         let receipt = CustodyAppendReceipt::new(result.canonical_event_hash.clone());
         let outcome = TrellisCustodyAppendOutcome::from_result(input.clone(), result);
@@ -772,8 +808,10 @@ mod tests {
                 .await
                 .expect_err("NUL identifiers must fail");
 
-            assert!(matches!(err, RuntimeError::Service(message)
-                if message == "custody case and record identifiers must not contain NUL"));
+            assert!(
+                matches!(err, RuntimeError::AppendFailure(AppendFailure::Terminal { reason: AppendTerminalReason::InvalidRecord, detail })
+                if detail.contains("custody case and record identifiers must not contain NUL"))
+            );
             assert!(client.requests.lock().expect("requests").is_empty());
             assert!(runtime.applied.lock().expect("applied").is_empty());
         }
@@ -794,7 +832,7 @@ mod tests {
             .expect_err("metadata mismatch must fail");
 
         assert!(
-            matches!(err, RuntimeError::Service(message) if message.contains("does not match payload record id"))
+            matches!(err, RuntimeError::AppendFailure(AppendFailure::Terminal { detail: message, .. }) if message.contains("does not match payload record id"))
         );
         assert!(client.requests.lock().expect("requests").is_empty());
         assert!(runtime.applied.lock().expect("applied").is_empty());
@@ -815,7 +853,7 @@ mod tests {
             .expect_err("event mismatch must fail");
 
         assert!(
-            matches!(err, RuntimeError::Service(message) if message.contains("does not match payload kind"))
+            matches!(err, RuntimeError::AppendFailure(AppendFailure::Terminal { detail: message, .. }) if message.contains("does not match payload kind"))
         );
         assert!(client.requests.lock().expect("requests").is_empty());
         assert!(runtime.applied.lock().expect("applied").is_empty());

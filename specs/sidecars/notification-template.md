@@ -20,7 +20,7 @@ status: draft
 
 The `notifications` block of a `$wosDelivery` sidecar defines reusable templates for notices that WOS workflows generate during governance events: hold notifications, adverse decision notices, appeal instructions, SLA warnings, and case status updates. Government workflows have strict notice requirements -- an adverse benefits decision must include the specific determination, individualized reason codes, appeal rights, and filing deadlines (Governance S3.2). This block separates notice content from governance logic, allowing templates to be versioned, localized, and audited independently.
 
-The Workflow Governance Specification references notification templates via `notificationTemplateKey` in Hold Policy properties (Governance S12.2) and `noticeTemplateKey` in Adverse Decision Policy properties (Governance S3.1). The Delivery notification block provides the template definitions those references resolve to.
+The Workflow Governance Specification references notification templates via `notificationTemplateKey` in Hold Policy properties (Governance S12.2). An Adverse Decision Policy selects a template with `noticeTemplateKey` or maps exact original languages to templates with `noticeLocaleSelection` (Governance S3.1). The Delivery notification block defines those templates.
 
 This block belongs to the existing Delivery sidecar, not a separate document or layer. It provides template data consumed by existing governance mechanisms without introducing new seams, document types, or processing concepts.
 
@@ -216,6 +216,8 @@ Items 1-4 are the sections whose `id` is, respectively, `determination`, `reason
 ### 5.1 Reference Resolution
 
 When a governance document's `notificationTemplateKey` or `noticeTemplateKey` value matches a template key under `notifications.templates` in a Delivery sidecar targeting the same workflow, the processor resolves the reference to that template.
+
+Each `noticeLocaleSelection.templatesByLanguage` entry MUST resolve its `templateKey` under `notifications.templates` in the selected Delivery sidecar. The template's `localeRef` MUST equal the entry's `locale` exactly. A missing template or locale mismatch MUST refuse the generic native before-effective selection.
 
 ### 5.2 Missing Template
 

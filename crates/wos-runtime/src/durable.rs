@@ -18,6 +18,119 @@ use crate::runtime::{
 };
 use wos_events::custody::{CustodyAppendContext, CustodyAppendInput, CustodyAppendReceipt};
 
+/// Cause of a custody outage that the durable owner can retry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppendRetryReason {
+    Timeout,
+    DependencyUnavailable,
+    MalformedAcknowledgment,
+}
+
+/// Cause of a permanent custody refusal for the same input and authority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppendTerminalReason {
+    InvalidRecord,
+    AppendRefused,
+    HashConflict,
+    InvalidAcknowledgment,
+}
+
+/// ADR 0070 custody append failure. The durable owner owns retry timing and budget.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AppendFailure {
+    #[error("custody append can be retried ({reason:?}): {detail}")]
+    Retryable {
+        reason: AppendRetryReason,
+        detail: String,
+    },
+    #[error(
+        "custody append budget exhausted ({reason:?}) after {total_attempts} attempts over {total_elapsed_ms}ms: {detail}"
+    )]
+    BudgetExhausted {
+        reason: AppendRetryReason,
+        detail: String,
+        total_attempts: u32,
+        total_elapsed_ms: u64,
+    },
+    #[error("custody append refused ({reason:?}): {detail}")]
+    Terminal {
+        reason: AppendTerminalReason,
+        detail: String,
+    },
+}
+
+impl AppendFailure {
+    #[must_use]
+    pub const fn is_retryable(&self) -> bool {
+        matches!(self, Self::Retryable { .. })
+    }
+
+    #[must_use]
+    pub const fn is_budget_exhausted(&self) -> bool {
+        matches!(self, Self::BudgetExhausted { .. })
+    }
+
+    /// Records the durable owner's observed attempt. Only that owner supplies the
+    /// attempt number and remaining budget.
+    #[must_use]
+    pub fn to_commit_attempt_failure(
+        &self,
+        minter: &stack_common_typeid::TypeIdMinter,
+        target_event_hash: &str,
+        attempt_count: u32,
+        retry_budget_remaining_ms: u64,
+    ) -> ProvenanceRecord {
+        use wos_core::{CommitAttemptFailureInput, CommitFailureKind};
+        let retry_kind = |reason| match reason {
+            AppendRetryReason::Timeout => CommitFailureKind::NetworkTimeout,
+            AppendRetryReason::DependencyUnavailable => CommitFailureKind::SubstrateDown,
+            AppendRetryReason::MalformedAcknowledgment => CommitFailureKind::Other,
+        };
+        let (failure_kind, attempt_count, budget, payload) = match self {
+            Self::Retryable { reason, .. } => (
+                retry_kind(*reason),
+                attempt_count,
+                retry_budget_remaining_ms,
+                serde_json::json!({"class": "retryable", "reason": reason}),
+            ),
+            Self::BudgetExhausted {
+                reason,
+                total_attempts,
+                total_elapsed_ms,
+                ..
+            } => (
+                retry_kind(*reason),
+                *total_attempts,
+                0,
+                serde_json::json!({"class": "budgetExhausted", "reason": reason, "totalElapsedMs": total_elapsed_ms}),
+            ),
+            Self::Terminal { reason, .. } => (
+                if *reason == AppendTerminalReason::HashConflict {
+                    CommitFailureKind::HashConflict
+                } else {
+                    CommitFailureKind::Other
+                },
+                attempt_count,
+                0,
+                serde_json::json!({"class": "terminal", "reason": reason}),
+            ),
+        };
+        ProvenanceRecord::commit_attempt_failure(
+            minter,
+            CommitAttemptFailureInput {
+                target_event_hash,
+                failure_kind,
+                attempt_count,
+                retry_budget_remaining_ms: budget,
+                error_payload: Some(payload),
+                context: None,
+            },
+        )
+    }
+}
+
 /// Decision and outcome from an agent capability invocation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -212,7 +325,72 @@ pub trait DurableRuntime {
         _capability_id: &str,
         _task: AgentTask,
     ) -> Result<AgentInvocationDecision, RuntimeError> {
-        Err(RuntimeError::Evaluator("agent invocation not implemented".into()))
+        Err(RuntimeError::Evaluator(
+            "agent invocation not implemented".into(),
+        ))
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use stack_common_typeid::testing::fixture_minter;
+
+    #[test]
+    fn commit_attempt_failure_fixture_preserves_each_durable_failure_class() {
+        let cases = [
+            (
+                AppendFailure::Retryable {
+                    reason: AppendRetryReason::Timeout,
+                    detail: "timeout".into(),
+                },
+                json!({"class":"retryable","reason":"timeout"}),
+                "networkTimeout",
+                2,
+                5000,
+            ),
+            (
+                AppendFailure::BudgetExhausted {
+                    reason: AppendRetryReason::DependencyUnavailable,
+                    detail: "unavailable".into(),
+                    total_attempts: 4,
+                    total_elapsed_ms: 9000,
+                },
+                json!({"class":"budgetExhausted","reason":"dependencyUnavailable","totalElapsedMs":9000}),
+                "substrateDown",
+                4,
+                0,
+            ),
+            (
+                AppendFailure::Terminal {
+                    reason: AppendTerminalReason::HashConflict,
+                    detail: "conflict".into(),
+                },
+                json!({"class":"terminal","reason":"hashConflict"}),
+                "hashConflict",
+                2,
+                0,
+            ),
+        ];
+        let hash = "a".repeat(64);
+        for (failure, payload, kind, attempts, budget) in cases {
+            let record = failure.to_commit_attempt_failure(&fixture_minter(), &hash, 2, 5000);
+            assert_eq!(
+                record.record_kind,
+                wos_core::ProvenanceKind::CommitAttemptFailure
+            );
+            assert_eq!(
+                record.event.as_deref(),
+                Some("wos.kernel.commit_attempt_failure")
+            );
+            assert_eq!(
+                record.data.unwrap(),
+                json!({
+                    "targetEventHash": hash, "failureKind": kind, "attemptCount": attempts,
+                    "retryBudgetRemainingMs": budget, "errorPayload": payload
+                })
+            );
+        }
+    }
+}

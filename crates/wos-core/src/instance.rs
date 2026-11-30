@@ -283,6 +283,13 @@ pub enum InstanceStatus {
 pub struct TimerState {
     /// Timer identifier.
     pub timer_id: String,
+    /// Actual same-process transition that started this timer.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_origin_record_id"
+    )]
+    pub origin_transition_record_id: Option<String>,
     /// Absolute deadline (ISO 8601).
     pub deadline: String,
     /// Whether the original action supplied a fixed absolute deadline.
@@ -510,7 +517,7 @@ pub struct PendingEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PendingEventOrigin {
-    /// Exact ActionExecuted record for the emitEvent occurrence.
+    /// Exact ActionExecuted or TimerFired record for the occurrence.
     #[serde(deserialize_with = "deserialize_origin_record_id")]
     pub action_record_id: String,
     /// Exact StateTransition record that executed the action, when applicable.

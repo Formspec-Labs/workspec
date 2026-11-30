@@ -1106,6 +1106,13 @@
           },
           "minLength": 1
         },
+        "originTransitionRecordId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Actual same-process StateTransition record that started this timer, when available.",
+          "x-wos": { "openStringKind": "identifier" }
+        },
         "absoluteDeadline": {
           "type": "boolean",
           "default": false,
@@ -1779,13 +1786,13 @@
       "required": [
         "actionRecordId"
       ],
-      "description": "Actual same-process provenance references for a native emitted event; absence is retained for pre-existing or non-emit events.",
+      "description": "Actual same-process provenance references for a native emitted event or fired timer.",
       "properties": {
         "actionRecordId": {
           "type": "string",
           "minLength": 1,
           "pattern": "\\S",
-          "description": "Identifier of the actual same-process emitEvent ActionExecuted provenance record that produced this native event.",
+          "description": "Identifier of the actual same-process emitEvent ActionExecuted or TimerFired provenance record that produced this event.",
           "x-wos": {
             "openStringKind": "identifier"
           },

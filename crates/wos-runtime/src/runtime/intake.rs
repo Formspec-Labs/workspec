@@ -304,11 +304,39 @@ impl WosRuntime {
         }
 
         let policy_outcome = record.outcome.clone();
+        let pin = match &policy_outcome {
+            IntakeAcceptanceOutcome::Accepted {
+                case_disposition: IntakeCaseDisposition::CreateGovernedCase { definition, .. },
+            } if binding == "formspec" => {
+                let kernel = self
+                    .resolver
+                    .resolve_kernel(&definition.definition_url, &definition.definition_version)?;
+                let definition_version = request
+                    .document
+                    .pointer("/definitionRef/version")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        RuntimeError::MissingMetadata("Formspec intake Definition version".into())
+                    })?;
+                // The maintained Trellis append service writes the Phase 1 core suite.
+                let pin = trellis_types::CaseOpenPin::new(
+                    definition_version,
+                    kernel.wos_workflow,
+                    "phase-1",
+                    "Core",
+                );
+                pin.validate()
+                    .map_err(|reason| RuntimeError::IntakeConflict(reason.into()))?;
+                Some(serde_json::to_value(pin).expect("case pin is serializable"))
+            }
+            _ => None,
+        };
         let (final_outcome, creation) =
-            self.canonicalize_intake_outcome(&policy_outcome, request, allocation)?;
+            self.canonicalize_intake_outcome(&policy_outcome, request, allocation, pin.as_ref())?;
         let finalize_outcome = outcome_for_binding_finalize(&policy_outcome, &final_outcome);
         let mut provenance = record.provenance_log.clone();
         let minter = self.intake_minter(request, interpretation, &final_outcome)?;
+        let opening_index = provenance.len();
         provenance.push(intake_outcome_provenance(
             &minter,
             binding,
@@ -318,6 +346,20 @@ impl WosRuntime {
         ));
         self.require_native_intake_binding(super::NativeIntakeBindingOperation::Finalize, binding)?;
         provenance.extend(adapter.finalize_intake_acceptance(request, &finalize_outcome)?);
+
+        if let Some(pin) = pin.as_ref() {
+            if let Some(first) = provenance.first_mut() {
+                apply_case_open_pin(first, pin)?;
+            }
+            for fact in &mut provenance[opening_index..] {
+                if matches!(
+                    fact.record_kind,
+                    ProvenanceKind::IntakeAccepted | ProvenanceKind::CaseCreated
+                ) {
+                    apply_case_open_pin(fact, pin)?;
+                }
+            }
+        }
 
         record.outcome = final_outcome;
         record.creation = creation;
@@ -336,6 +378,7 @@ impl WosRuntime {
         outcome: &IntakeAcceptanceOutcome,
         request: &IntakeAcceptanceRequest,
         allocation: Option<&ProcessAllocation>,
+        pin: Option<&Value>,
     ) -> Result<
         (
             IntakeAcceptanceOutcome,
@@ -402,6 +445,7 @@ impl WosRuntime {
                                 request.actor_bindings.clone(),
                                 request.actor_id.as_deref(),
                                 Some(request),
+                                pin,
                             )?
                         }
                         Err(error) => return Err(error),
@@ -801,6 +845,23 @@ fn stamp_intake_provenance_fields(
             record.lifecycle_state = Some(lifecycle_state.to_string());
         }
     }
+}
+
+pub(super) fn apply_case_open_pin(
+    record: &mut ProvenanceRecord,
+    pin: &Value,
+) -> Result<(), RuntimeError> {
+    let data = record.data.get_or_insert_with(|| Value::Object(Map::new()));
+    let fields = data.as_object_mut().ok_or_else(|| {
+        RuntimeError::IntakeConflict("case opening fact data must be an object".into())
+    })?;
+    if fields.get("pin").is_some_and(|previous| previous != pin) {
+        return Err(RuntimeError::IntakeConflict(
+            "case opening fact carries a different pin".into(),
+        ));
+    }
+    fields.insert("pin".into(), pin.clone());
+    Ok(())
 }
 
 fn stamp_case_boundary_identity(records: &mut [ProvenanceRecord], instance: &WorkflowProcess) {

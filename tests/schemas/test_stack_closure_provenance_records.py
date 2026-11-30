@@ -247,7 +247,7 @@ class TestRescissionAuthorized:
         pin = {
             "formspec.definitionVersion": "1.0.0",
             "wos.$wosWorkflowVersion": "1.0",
-            "trellis.envelopeVersion": "1.0",
+            "trellis.envelopeVersion": "phase-1",
             "trellis.conformanceClass": "core",
         }
         new_pin = {**pin, "trellis.conformanceClass": "core+aead"}
@@ -276,7 +276,7 @@ class TestRescissionAuthorized:
         bad_pin = {
             "formspec.definitionVersion": "1.0.0",
             "wos.$wosWorkflowVersion": "1.0",
-            "trellis.envelopeVersion": "1.0",
+            "trellis.envelopeVersion": "phase-1",
         }
         record = _facts_record(
             "rescissionAuthorized",
@@ -809,7 +809,7 @@ class TestMigrationPinChanged:
         pin = {
             "formspec.definitionVersion": "1.0.0",
             "wos.$wosWorkflowVersion": "1.0",
-            "trellis.envelopeVersion": "1.0",
+            "trellis.envelopeVersion": "phase-1",
             "trellis.conformanceClass": "core",
         }
         pin.update(overrides)
@@ -831,6 +831,11 @@ class TestMigrationPinChanged:
             },
         )
         assert list(validator.iter_errors(record)) == []
+
+    @pytest.mark.parametrize("version", ["1.0", "phase-0", "phase-5", ""])
+    def test_pin_set_rejects_unknown_trellis_phase(self, schema, version):
+        validator = _validator_for_def(schema, "MigrationPinSet")
+        assert list(validator.iter_errors(self._pin(**{"trellis.envelopeVersion": version})))
 
     def test_pin_set_rejects_unknown_field(self, schema):
         """MigrationPinSet additionalProperties: false -- Q33 four-field pin

@@ -25,7 +25,10 @@ use wos_events::governance::{
 use crate::runtime::RuntimeError;
 use crate::store::{RuntimeRecord, TaskArtifactKind};
 
+mod localized_notice;
 mod notice_send;
+#[doc(inline)]
+pub use localized_notice::LocalizedNoticeContent;
 #[doc(inline)]
 pub use notice_send::CapturedNoticeSendInput;
 
@@ -149,6 +152,7 @@ pub struct QualifiedGovernancePolicy {
     selection: GovernancePolicySelection,
     kernel: KernelDocument,
     fingerprint: String,
+    notice_locale_selection: Option<wos_core::model::governance::AdverseNoticeLocaleSelection>,
 }
 
 impl QualifiedGovernancePolicy {
@@ -334,7 +338,11 @@ impl QualifiedGovernancePolicy {
                 )?;
             }
         }
-        qualify_due_process(&selection, &kernel)?;
+        let notice_locale_selection = governance
+            .due_process
+            .and_then(|due| due.adverse_decision_policy)
+            .and_then(|policy| policy.notice_locale_selection);
+        qualify_due_process(&selection, &kernel, notice_locale_selection.as_ref())?;
         let fingerprint = stack_common_hash::canonical_json_hash(
             &serde_json::to_value(&selection).map_err(|_| refused("selection cannot serialize"))?,
         )
@@ -343,6 +351,7 @@ impl QualifiedGovernancePolicy {
             selection,
             kernel,
             fingerprint,
+            notice_locale_selection,
         })
     }
 
@@ -409,8 +418,10 @@ impl QualifiedGovernancePolicy {
             .kernel
             .pointer("/governance/dueProcess/adverseDecisionPolicy")
             .ok_or_else(|| refused("adverse notice policy missing"))?;
-        let template_key = policy["noticeTemplateKey"]
-            .as_str()
+        let localized = self.localized_template(context.prior)?;
+        let template_key = localized
+            .map(|entry| entry.template_key.as_str())
+            .or_else(|| policy["noticeTemplateKey"].as_str())
             .ok_or_else(|| refused("adverse notice template missing"))?;
         let template = self
             .selection
@@ -480,14 +491,70 @@ impl QualifiedGovernancePolicy {
                 .collect::<Vec<_>>()
                 .join("\n"),
         );
+        let mut localized_timeout = false;
+        if localized.is_some() {
+            variables.insert("proposalFactsRef".into(), facts.id.clone());
+            variables.insert(
+                "appealWindowDays".into(),
+                (calendar_period_ms(period)? / 86_400_000).to_string(),
+            );
+            variables.insert("decisionDate".into(), context.now_iso.into());
+            variables.insert(
+                "decisionRuleReferences".into(),
+                decision
+                    .reasoning
+                    .rules_applied
+                    .iter()
+                    .map(|rule| {
+                        match rule
+                            .citation
+                            .as_deref()
+                            .filter(|text| !text.trim().is_empty())
+                        {
+                            Some(citation) => format!("{} ({citation})", rule.rule_id),
+                            None => rule.rule_id.clone(),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+            if let Some((verified, authored)) = decision
+                .timeout_notice
+                .as_ref()
+                .zip(template.get("x-wos-timeoutExplanation"))
+            {
+                let copy: TimeoutNoticeCopy = serde_json::from_value(authored.clone())
+                    .map_err(|_| refused("localized timeout explanation is invalid"))?;
+                copy.render(verified, counterfactual, &mut variables)?;
+                localized_timeout = true;
+            }
+            if let Some(required) = template["requiredVariables"].as_array() {
+                require(
+                    required.iter().all(|name| {
+                        name.as_str()
+                            .and_then(|name| variables.get(name))
+                            .is_some_and(|value| !value.trim().is_empty())
+                    }),
+                    "localized notice template asks for a value absent from the determination",
+                )?;
+            }
+        }
         let mut parts = Vec::new();
-        if let Some(subject) = template["subject"].as_str() {
-            parts.push(render_governance_text(subject, &variables)?);
+        let subject = template["subject"]
+            .as_str()
+            .map(|value| render_governance_text(value, &variables))
+            .transpose()?;
+        if let Some(subject) = &subject {
+            parts.push(subject.clone());
         }
         let sections = template["sections"]
             .as_array()
             .ok_or_else(|| refused("notice sections missing"))?;
         for section in sections {
+            require(
+                localized.is_none() || section.get("condition").is_none(),
+                "conditional localized notice sections are unsupported",
+            )?;
             let text = section["content"]
                 .as_str()
                 .ok_or_else(|| refused("notice section content missing"))?;
@@ -495,6 +562,11 @@ impl QualifiedGovernancePolicy {
                 .as_str()
                 .or_else(|| section["id"].as_str())
                 .unwrap_or("");
+            let title = if localized.is_some() {
+                render_governance_text(title, &variables)?
+            } else {
+                title.to_owned()
+            };
             parts.push(format!(
                 "{}\n{}",
                 title,
@@ -503,7 +575,15 @@ impl QualifiedGovernancePolicy {
         }
         let human_readable = parts.join("\n\n");
         // The actual individualized explanation cannot disappear behind a generic template.
-        require(
+        let explains_determination = if localized_timeout {
+            [
+                "reason",
+                "positiveCounterfactuals",
+                "negativeCounterfactuals",
+            ]
+            .iter()
+            .all(|field| human_readable.contains(variables[*field].as_str()))
+        } else {
             human_readable.contains(&decision.reasoning.reason)
                 && counterfactual
                     .positive_counterfactuals
@@ -512,14 +592,44 @@ impl QualifiedGovernancePolicy {
                 && counterfactual
                     .negative_counterfactuals
                     .iter()
-                    .all(|item| human_readable.contains(&item.effect)),
+                    .all(|item| human_readable.contains(&item.effect))
+        };
+        require(
+            explains_determination,
             "notice omits the actual individualized explanation",
         )?;
-        let machine_readable = serde_json::json!({"kind":"adverseDecisionNotice",
+        if localized.is_some()
+            && template["requiredVariables"]
+                .as_array()
+                .is_some_and(|fields| fields.iter().any(|field| field == "proposalFactsRef"))
+        {
+            require(
+                human_readable.contains(&facts.id),
+                "notice omits its original determination reference",
+            )?;
+        }
+        let template_sha256 = stack_common_hash::canonical_json_hash(template)
+            .map_err(|_| refused("template cannot canonicalize"))?;
+        let mut machine_readable = serde_json::json!({"kind":"adverseDecisionNotice",
             "proposalFactsRef":facts.id,"snapshot":facts.case_file_snapshot,
             "reasoning":decision.reasoning,"counterfactual":counterfactual,
             "appeal":{"policy":appeal.policy_label,"window":period,
                 "anchor":"qualifyingOriginalDelivery","continuationOfServices":false}});
+        if let Some(variant) = localized {
+            let subject = subject
+                .filter(|value| !value.trim().is_empty() && !value.chars().any(char::is_control))
+                .ok_or_else(|| refused("localized adverse notice subject invalid"))?;
+            require(
+                subject.len() <= 998
+                    && human_readable.len() <= 262_144
+                    && !human_readable.contains('\0'),
+                "localized adverse notice exceeds delivery bounds",
+            )?;
+            machine_readable["delivery"] = serde_json::json!({
+                "locale":variant.locale,"templateKey":template_key,"templateSha256":template_sha256,
+                "subject":subject,"bodySha256":stack_common_hash::sha256_prefixed(human_readable.as_bytes()),
+            });
+        }
         let content_sha256 = stack_common_hash::canonical_json_hash(&serde_json::json!({
             "machineReadable":machine_readable,"humanReadable":human_readable}))
         .map_err(|_| refused("notice content cannot canonicalize"))?;
@@ -527,8 +637,7 @@ impl QualifiedGovernancePolicy {
             facts_record_ref: facts.id.clone(),
             snapshot_sha256: decision.reasoning.snapshot_sha256.clone(),
             template_key: template_key.into(),
-            template_sha256: stack_common_hash::canonical_json_hash(template)
-                .map_err(|_| refused("template cannot canonicalize"))?,
+            template_sha256,
             machine_readable,
             human_readable,
             content_sha256,
@@ -574,61 +683,33 @@ impl QualifiedGovernancePolicy {
             }),
             "adverse business write is outside its selected effective transition",
         )?;
-        // The complete ordered retained decision history identifies the live proposal.
-        // A later determination supersedes the old one; a receipt cannot adopt an old denial.
-        let facts = context
-            .prior
-            .provenance_log
-            .iter()
-            .rev()
-            .find(|record| {
-                record.record_kind == ProvenanceKind::StateTransition
-                    && record
-                        .transition_tags
-                        .iter()
-                        .any(|tag| tag == "determination")
-            })
-            .ok_or_else(|| refused("effective decision has no retained original determination"))?;
-        require(
-            facts
-                .transition_tags
+        let proposal = if self.sends_localized_adverse_notice(&due.notice_binding_id) {
+            self.localized_effective_proposal(context, evidence, &due.notice_binding_id)?
+        } else {
+            let facts = context
+                .prior
+                .provenance_log
                 .iter()
-                .any(|tag| tag == "adverse-decision"),
-            "effective receipt refers to a superseded adverse determination",
-        )?;
-        let mut reasons = context.prior.provenance_log.iter().filter_map(|record| {
-            if record.record_kind != ProvenanceKind::ReasoningTierRecorded {
-                return None;
-            }
-            let reason: ReasoningEvidence = serde_json::from_value(record.data.clone()?).ok()?;
-            (reason.facts_record_ref == facts.id).then_some(reason)
-        });
-        let reason = reasons
-            .next()
-            .ok_or_else(|| refused("original proposal Reasoning missing"))?;
-        require(
-            reasons.next().is_none(),
-            "original proposal Reasoning ambiguous",
-        )?;
-        let proposal = reason
-            .adverse_notice
-            .ok_or_else(|| refused("original deterministic proposal missing"))?;
-        let expected_snapshot = facts
-            .case_file_snapshot
-            .as_ref()
-            .ok_or_else(|| refused("original proposal snapshot missing"))?;
-        require(
-            proposal.facts_record_ref == facts.id
-                && proposal.snapshot_sha256 == expected_snapshot.sha256
-                && stack_common_hash::canonical_json_hash(
-                    &serde_json::json!({"machineReadable":proposal.machine_readable,
-                "humanReadable":proposal.human_readable}),
-                )
-                .ok()
-                .as_ref()
-                    == Some(&proposal.content_sha256),
-            "original proposal content differs",
-        )?;
+                .rev()
+                .find(|record| {
+                    record.record_kind == ProvenanceKind::StateTransition
+                        && record
+                            .transition_tags
+                            .iter()
+                            .any(|tag| tag == "determination")
+                })
+                .ok_or_else(|| {
+                    refused("effective decision has no retained original determination")
+                })?;
+            require(
+                facts
+                    .transition_tags
+                    .iter()
+                    .any(|tag| tag == "adverse-decision"),
+                "effective receipt refers to a superseded adverse determination",
+            )?;
+            retained_proposal(context.prior, &facts.id)?.1
+        };
         let receipts = evidence
             .notices
             .iter()
@@ -921,6 +1002,66 @@ struct DecisionAudit {
     event: String,
     reasoning: ReasoningEvidence,
     counterfactual: Option<CounterfactualEvidence>,
+    timeout_notice: Option<VerifiedTimeoutNotice>,
+}
+
+struct VerifiedTimeoutNotice {
+    period_days: u64,
+    start_at: String,
+    deadline: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TimeoutNoticeCopy {
+    reason: String,
+    timely_correction: String,
+    excluded_factors: BTreeMap<String, String>,
+}
+
+impl TimeoutNoticeCopy {
+    fn render(
+        &self,
+        facts: &VerifiedTimeoutNotice,
+        counterfactual: &CounterfactualEvidence,
+        variables: &mut BTreeMap<String, String>,
+    ) -> Result<(), RuntimeError> {
+        let times = BTreeMap::from([
+            ("responsePeriodDays".into(), facts.period_days.to_string()),
+            ("responseStartedAt".into(), facts.start_at.clone()),
+            ("responseDeadline".into(), facts.deadline.clone()),
+        ]);
+        let reason = render_governance_text(&self.reason, &times)?;
+        let positive = render_governance_text(&self.timely_correction, &times)?;
+        require(
+            reason.contains(&times["responsePeriodDays"])
+                && reason.contains(&facts.deadline)
+                && positive.contains(&facts.deadline),
+            "localized timeout copy omits the verified response period or deadline",
+        )?;
+        require(
+            self.excluded_factors.len() == counterfactual.negative_counterfactuals.len(),
+            "localized timeout copy excludes different factors",
+        )?;
+        let negative = counterfactual
+            .negative_counterfactuals
+            .iter()
+            .map(|factor| {
+                let text = self
+                    .excluded_factors
+                    .get(&factor.factor)
+                    .filter(|text| !text.trim().is_empty())
+                    .ok_or_else(|| {
+                        refused("localized timeout copy lacks a verified excluded factor")
+                    })?;
+                render_governance_text(text, &times)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        variables.insert("reason".into(), reason);
+        variables.insert("positiveCounterfactuals".into(), positive);
+        variables.insert("negativeCounterfactuals".into(), negative.join("\n"));
+        Ok(())
+    }
 }
 
 /// Closed checked result; only the owning policy can supply required evidence.
@@ -1277,6 +1418,7 @@ fn human_decision(
         event: context.event.event.clone(),
         reasoning,
         counterfactual,
+        timeout_notice: None,
     })
 }
 
@@ -1492,44 +1634,47 @@ fn retained_proposal<'a>(
     prior: &'a RuntimeRecord,
     id: &str,
 ) -> Result<(&'a ProvenanceRecord, AdverseNoticeProposal), RuntimeError> {
-    let facts = prior
-        .provenance_log
-        .iter()
-        .filter(|record| {
-            record.id == id
-                && record.record_kind == ProvenanceKind::StateTransition
-                && record
-                    .transition_tags
-                    .iter()
-                    .any(|tag| tag == "determination")
-                && record
-                    .transition_tags
-                    .iter()
-                    .any(|tag| tag == "adverse-decision")
-        })
+    retained_proposal_in(prior.provenance_log.iter(), id)
+}
+
+fn retained_proposal_in<'a>(
+    records: impl Iterator<Item = &'a ProvenanceRecord> + Clone,
+    id: &str,
+) -> Result<(&'a ProvenanceRecord, AdverseNoticeProposal), RuntimeError> {
+    let facts = records
+        .clone()
+        .filter(|record| record.id == id)
         .collect::<Vec<_>>();
     require(
-        facts.len() == 1,
+        facts.len() == 1
+            && facts[0].record_kind == ProvenanceKind::StateTransition
+            && facts[0]
+                .transition_tags
+                .iter()
+                .any(|tag| tag == "determination")
+            && facts[0]
+                .transition_tags
+                .iter()
+                .any(|tag| tag == "adverse-decision"),
         "original adverse proposal Facts missing or ambiguous",
     )?;
-    let reasons = prior
-        .provenance_log
-        .iter()
+    let reasons = records
         .filter_map(|record| {
-            if record.record_kind != ProvenanceKind::ReasoningTierRecorded {
-                return None;
-            }
-            let reason: ReasoningEvidence = serde_json::from_value(record.data.clone()?).ok()?;
-            (reason.facts_record_ref == id).then_some(reason)
+            let data = record.data.as_ref()?;
+            (record.record_kind == ProvenanceKind::ReasoningTierRecorded
+                && data["factsRecordRef"] == id)
+                .then_some(data)
         })
         .collect::<Vec<_>>();
     require(
         reasons.len() == 1,
         "original proposal Reasoning missing or ambiguous",
     )?;
-    let proposal = reasons[0]
+    let mut reason: ReasoningEvidence = serde_json::from_value(reasons[0].clone())
+        .map_err(|_| refused("original proposal Reasoning invalid"))?;
+    let proposal = reason
         .adverse_notice
-        .clone()
+        .take()
         .ok_or_else(|| refused("original notice proposal missing"))?;
     require(
         facts[0]
@@ -1540,6 +1685,11 @@ fn retained_proposal<'a>(
                     && wos_events::CaseFileSnapshot::from_case_state(&snapshot.value) == *snapshot
             })
             && proposal.facts_record_ref == id
+            && (proposal.machine_readable.get("delivery").is_none()
+                || (reason.snapshot_sha256 == proposal.snapshot_sha256
+                    && proposal.machine_readable["proposalFactsRef"] == id
+                    && serde_json::to_value(&reason).ok().as_ref()
+                        == proposal.machine_readable.get("reasoning")))
             && stack_common_hash::canonical_json_hash(&serde_json::json!({
             "machineReadable":proposal.machine_readable,"humanReadable":proposal.human_readable}))
             .ok()
@@ -1715,14 +1865,17 @@ fn timeout_decision(
         .as_ref()
         .ok_or_else(|| refused("timeout Facts snapshot missing"))?;
     let source_ref = format!("urn:wos:timer:{}:{}", binding.timer_id, due);
+    let verified = VerifiedTimeoutNotice {
+        period_days: period_ms / 86_400_000,
+        start_at: governance_time(start)?,
+        deadline: timer.deadline.clone(),
+    };
     let reasoning = ReasoningEvidence {
         facts_record_ref: facts.id.clone(),
         snapshot_sha256: snapshot.sha256.clone(),
         reason: format!(
             "No requested correction was accepted during the {}-calendar-day period from {} through {}. This conclusion uses the complete retained accepted-artifact record.",
-            period_ms / 86_400_000,
-            governance_time(start)?,
-            timer.deadline
+            verified.period_days, verified.start_at, timer.deadline
         ),
         rules_applied: vec![binding.rule.clone()],
         evidence_consulted: vec![
@@ -1763,14 +1916,20 @@ fn timeout_decision(
         event: context.event.event.clone(),
         reasoning,
         counterfactual: Some(counterfactual),
+        timeout_notice: Some(verified),
     })
 }
 
 fn qualify_due_process(
     selection: &GovernancePolicySelection,
     kernel: &KernelDocument,
+    localized: Option<&wos_core::model::governance::AdverseNoticeLocaleSelection>,
 ) -> Result<(), RuntimeError> {
     let Some(due) = &selection.rules.due_process else {
+        require(
+            localized.is_none(),
+            "localized notice requires before-effective governance",
+        )?;
         return Ok(());
     };
     let policy = selection
@@ -1814,25 +1973,53 @@ fn qualify_due_process(
         validator.is_valid(&selection.delivery),
         "selected Delivery violates owning schema",
     )?;
-    let key = policy["noticeTemplateKey"]
-        .as_str()
-        .ok_or_else(|| refused("explicit adverse template key missing"))?;
-    let template = selection
-        .delivery
-        .pointer("/notifications/templates")
-        .and_then(|all| all.get(key))
-        .ok_or_else(|| refused("canonical adverse template key is unknown"))?;
-    if let Some(issue) =
-        wos_core::model::notice_requirements::adverse_notice_template_issues(template).first()
-    {
-        use wos_core::model::notice_requirements::AdverseNoticeTemplateIssue as Issue;
-        return Err(refused(match issue {
-            Issue::NotAdverseDecision => "selected notice category differs",
-            Issue::NoSections => "adverse notice sections missing",
-            Issue::MissingSection(_) | Issue::RepeatedSection(_) => {
-                "required selected notice section missing or ambiguous"
-            }
-        }));
+    if let Some(localized) = localized {
+        require(
+            policy.get("noticeTemplateKey").is_none(),
+            "adverse notice selection is ambiguous",
+        )?;
+        require(
+            protected_pointer_segments(&localized.case_state_pointer)?
+                .iter()
+                .all(|segment| !segment.is_empty()),
+            "localized adverse notice language pointer is invalid",
+        )?;
+        require(
+            !localized.templates_by_language.is_empty(),
+            "localized adverse templates missing",
+        )?;
+        let mut by_locale = BTreeMap::new();
+        for (language, variant) in &localized.templates_by_language {
+            require(
+                !language.is_empty() && !language.chars().any(char::is_whitespace),
+                "original notice language key is invalid",
+            )?;
+            let template = qualify_adverse_template(selection, &variant.template_key)?;
+            require(
+                !variant.locale.trim().is_empty()
+                    && template["localeRef"] == variant.locale
+                    && by_locale
+                        .insert(&variant.locale, &variant.template_key)
+                        .is_none_or(|previous| previous == &variant.template_key),
+                "localized adverse template locale differs or is ambiguous",
+            )?;
+            require(
+                template["subject"]
+                    .as_str()
+                    .is_some_and(|subject| !subject.trim().is_empty())
+                    && template["sections"].as_array().is_some_and(|sections| {
+                        sections
+                            .iter()
+                            .all(|section| section.get("condition").is_none())
+                    }),
+                "localized adverse template must have a subject and unconditional sections",
+            )?;
+        }
+    } else {
+        let key = policy["noticeTemplateKey"]
+            .as_str()
+            .ok_or_else(|| refused("explicit adverse template key missing"))?;
+        qualify_adverse_template(selection, key)?;
     }
     require(
         !due.notice_binding_id.trim().is_empty()
@@ -1940,6 +2127,30 @@ fn qualify_due_process(
         require_unique_nonblank(&timeout.excluded_factors)?;
     }
     Ok(())
+}
+
+fn qualify_adverse_template<'a>(
+    selection: &'a GovernancePolicySelection,
+    key: &str,
+) -> Result<&'a Value, RuntimeError> {
+    let template = selection
+        .delivery
+        .pointer("/notifications/templates")
+        .and_then(|all| all.get(key))
+        .ok_or_else(|| refused("canonical adverse template key is unknown"))?;
+    if let Some(issue) =
+        wos_core::model::notice_requirements::adverse_notice_template_issues(template).first()
+    {
+        use wos_core::model::notice_requirements::AdverseNoticeTemplateIssue as Issue;
+        return Err(refused(match issue {
+            Issue::NotAdverseDecision => "selected notice category differs",
+            Issue::NoSections => "adverse notice sections missing",
+            Issue::MissingSection(_) | Issue::RepeatedSection(_) => {
+                "required selected notice section missing or ambiguous"
+            }
+        }));
+    }
+    Ok(template)
 }
 
 fn find_selected_transition<'a>(

@@ -263,7 +263,7 @@ pub struct ObservedAction {
     /// state to be entered or exited. Integration handlers (event-consume,
     /// callback inbound) read the CloudEvent envelope from this field.
     pub event_data: Option<serde_json::Value>,
-    /// Actual emitEvent ActionExecuted record, captured during evaluation.
+    /// Actual emitEvent or timer creation record, captured during evaluation.
     pub provenance_record_id: Option<String>,
     /// Nearest actual transition that executed this action, if any.
     pub transition_record_id: Option<String>,
@@ -515,6 +515,8 @@ impl Evaluator {
                 .unwrap_or_else(|| deadline_ms.saturating_sub(timer.duration_ms.unwrap_or(0)));
             timers.create(crate::timer::Timer {
                 id: timer.timer_id.clone(),
+                origin_transition_record_id: timer.origin_transition_record_id.clone(),
+                creation_record_id: None,
                 created_at_ms,
                 deadline_ms,
                 absolute_deadline: timer.absolute_deadline,
@@ -1572,6 +1574,12 @@ impl Evaluator {
             // transition to invent. Every governed effect retains its real origin.
             if action.transition_record_id.is_none() {
                 action.transition_record_id = Some(transition_record_id.to_string());
+                if action.action.action == ActionKind::StartTimer
+                    && let (Some(timer), Some(creation)) =
+                        (&action.action.timer_id, &action.provenance_record_id)
+                {
+                    self.timers.bind_transition(timer, creation, transition_record_id);
+                }
             }
         }
     }
@@ -1700,17 +1708,6 @@ impl Evaluator {
                 } else {
                     duration.to_string()
                 };
-                self.timers.create(crate::timer::Timer {
-                    id: timer_id.to_string(),
-                    created_at_ms: timing.origin_ms,
-                    deadline_ms: timing.deadline_ms,
-                    absolute_deadline: action.deadline.is_some(),
-                    fires_event: fires_event.to_string(),
-                    created_in_state: lifecycle_state.to_string(),
-                    duration_iso: duration_iso.clone(),
-                    duration_ms: timing.duration_ms,
-                });
-
                 let mut created = ProvenanceRecord::timer_created(
                     &self.minter,
                     timer_id,
@@ -1739,6 +1736,20 @@ impl Evaluator {
                         );
                     }
                 }
+                self.timers.create(crate::timer::Timer {
+                    id: timer_id.to_string(),
+                    origin_transition_record_id: None,
+                    creation_record_id: Some(created.id.clone()),
+                    created_at_ms: timing.origin_ms,
+                    deadline_ms: timing.deadline_ms,
+                    absolute_deadline: action.deadline.is_some(),
+                    fires_event: fires_event.to_string(),
+                    created_in_state: lifecycle_state.to_string(),
+                    duration_iso: duration_iso.clone(),
+                    duration_ms: timing.duration_ms,
+                });
+
+                provenance_record_id = Some(created.id.clone());
                 self.provenance.push(created);
             }
             ActionKind::CancelTimer => {

@@ -220,8 +220,16 @@ impl WosRuntime {
             },
         )?);
 
-        let (created_task_ids, emitted_events, runtime_provenance) =
+        let (created_task_ids, emitted_events, mut runtime_provenance) =
             self.apply_observed_actions(&kernel, &mut record, &actions, &now_iso)?;
+        if let Some(selected) = &self.generic_governance {
+            selected.policy.bind_localized_notices(
+                &prior,
+                &event,
+                &appended_provenance,
+                &mut runtime_provenance,
+            )?;
+        }
         appended_provenance.extend(runtime_provenance);
 
         let (pending_presentations, presentation_provenance) =

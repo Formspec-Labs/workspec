@@ -13,6 +13,12 @@ pub struct Timer {
     /// Timer identifier.
     pub id: String,
 
+    /// Link to the transition that started this timer.
+    pub origin_transition_record_id: Option<String>,
+
+    /// The creation record for a timer started in the current evaluation.
+    pub creation_record_id: Option<String>,
+
     /// Immutable duration origin in Unix milliseconds.
     ///
     /// Defaults to creation's logical time; `startAtExpression` supplies an
@@ -56,6 +62,15 @@ impl Timers {
     /// Create a new timer. Replaces any existing timer with the same ID.
     pub fn create(&mut self, timer: Timer) {
         self.pending.insert(timer.id.clone(), timer);
+    }
+
+    /// Bind only the still-active occurrence started by this action.
+    pub(crate) fn bind_transition(&mut self, timer_id: &str, creation_id: &str, transition_id: &str) {
+        if let Some(timer) = self.pending.get_mut(timer_id)
+            && timer.creation_record_id.as_deref() == Some(creation_id)
+        {
+            timer.origin_transition_record_id = Some(transition_id.to_owned());
+        }
     }
 
     /// Cancel a timer by ID. Returns the cancelled timer if it existed.

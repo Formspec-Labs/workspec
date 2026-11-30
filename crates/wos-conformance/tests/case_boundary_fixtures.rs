@@ -273,6 +273,7 @@ fn execute_fixture(fixture: &CaseBoundaryFixture) -> FixtureExecution {
         let process = workflow_process(spec, &fixture.case_ledger_id);
         let creation = ProcessCreationSnapshot {
             reference_due_process: None,
+            original_adverse_notice_language: None,
             actor_bindings: None,
             process_id: process.process_id.clone(),
             case_ledger_id: process.case_ledger_id.clone(),
