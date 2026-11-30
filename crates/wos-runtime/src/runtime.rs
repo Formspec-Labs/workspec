@@ -1448,6 +1448,27 @@ mod tests {
         assert_eq!(records[0].outputs, vec!["42".to_string()]);
     }
 
+    #[test]
+    fn clearing_a_case_field_preserves_the_value_without_an_empty_entity_reference() {
+        let kernel = kernel_with_actors("1.0.0", serde_json::json!([]));
+        let mut records = vec![ProvenanceRecord::case_state_mutation(
+            &fixture_minter(),
+            "/reason",
+            &serde_json::json!(""),
+            None,
+            "UnderReview",
+        )];
+        populate_provenance_record_fields(&mut records, &kernel, "1.0.0");
+        stamp_provenance(&mut records, "2026-04-15T12:00:00Z");
+        let record = &records[0];
+        wos_events::NativeProvenanceEvent::from_record(record)
+            .expect("a cleared field must pass the same native schema the auditor reads");
+        assert_eq!(record.data.as_ref().unwrap()["newValue"], "");
+        assert_eq!(record.inputs, ["/reason"]);
+        assert!(record.outputs.is_empty());
+        assert!(record.output_digest.is_none());
+    }
+
     /// Finding 2 regression: JSON string newValue must stringify as the bare
     /// string, not the JSON-quoted form. Previously `new_value.to_string()`
     /// emitted `"\"approved\""` for `Value::String("approved")`, inconsistent

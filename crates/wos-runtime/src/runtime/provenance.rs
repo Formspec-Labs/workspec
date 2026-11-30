@@ -157,7 +157,11 @@ pub fn populate_provenance_record_fields(
                 if record.outputs.is_empty()
                     && let Some(new_value) = record.data.as_ref().and_then(|d| d.get("newValue"))
                 {
-                    record.outputs = vec![stringify_scalar(new_value)];
+                    // Clearing a field retains the empty value in data.newValue and produces no entity reference.
+                    let output = stringify_scalar(new_value);
+                    if !output.is_empty() {
+                        record.outputs.push(output);
+                    }
                 }
             }
             _ => {}
