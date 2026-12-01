@@ -5006,8 +5006,10 @@ dependencies = [
 name = "trellis-export-profile-wos"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "hex",
  "integrity-cbor",
+ "integrity-cose",
  "integrity-verify",
  "stack-common-error",
  "time",

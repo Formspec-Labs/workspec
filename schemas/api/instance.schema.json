@@ -934,6 +934,15 @@
         "scopeState": {
           "$ref": "#/$defs/ConfigurationStateId",
           "description": "Lifecycle state at which this timer is scoped. The timer cancels automatically when the scope state is exited (Kernel S9.7)."
+        },
+        "originTransitionRecordId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Actual same-process StateTransition record that started this timer, when available.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
         }
       },
       "x-wos": {
