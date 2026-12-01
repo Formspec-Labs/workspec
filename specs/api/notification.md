@@ -66,6 +66,12 @@ The public notification feed endpoints are:
 
 `POST /api/v1/notifications/{id}/read` accepts optional `MarkNotificationReadRequest.readAt`. The server may replace client time with server receipt time. Mark-read is idempotent for the visible read model. `Idempotency-Key` REQUIRED per ADR 0082 D-16 (the status flip is an externally-visible side effect — it changes the unread count and the per-user feed state).
 
+## Staff task assignment
+
+The reference server retains an assignment notification in the same transaction as a new native human task creation record. The notification keeps the event time and exact assignee. Existing history is left as recorded when the store is installed. The staff feed requires the selected staff case-read authority, the same current assignee, and a current `task.notify` allow. The assignment is the recipient selection. Case ownership or access to another task does not admit the notification. A submitted task remains visible to its authorized recipient without an open-task action.
+
+Read acknowledgment records the server's first read time. Reusing the same request key for the same recipient and item preserves that time. Reusing the key for another visible item conflicts. A recipient that loses access can no longer list, count or mark the item.
+
 ## Send-Time Authorization
 
 Task lifecycle notifications and feed deliveries MUST re-evaluate current recipient authority through the shared authorization coordinator (`task.notify`) immediately before sending. Revoked or unauthorized recipients and indeterminate coordinator outcomes receive zero notification content and zero leaked task, process, or case identifiers. Stale connection state or prior recipient lists MUST NOT substitute for a fresh send-time decision.

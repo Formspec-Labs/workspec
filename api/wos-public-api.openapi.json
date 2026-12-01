@@ -18258,7 +18258,17 @@
                 }
               }
             },
-            "description": "Cursor-paginated notification page."
+            "description": "Cursor-paginated notification page.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -18268,7 +18278,7 @@
             ]
           }
         ],
-        "summary": "Cursor-paginated notification feed (ADR 0082 D-7).",
+        "summary": "Returns one page of currently admitted staff assignment notifications.",
         "tags": [
           "notification"
         ],
@@ -18292,7 +18302,17 @@
                 }
               }
             },
-            "description": "Unread notification count."
+            "description": "Unread notification count.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -18302,7 +18322,7 @@
             ]
           }
         ],
-        "summary": "Unread notification count visible to the caller.",
+        "summary": "Counts currently admitted unread assignments.",
         "tags": [
           "notification"
         ],
@@ -18326,6 +18346,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Opaque token; keep its exact bytes across retries of the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -18346,10 +18376,56 @@
         },
         "responses": {
           "204": {
-            "description": "Notification marked read."
+            "description": "Notification marked read.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Idempotency-Key is required.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
-            "description": "No such notification; the reference server keeps none."
+            "description": "No currently visible notification.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Read key belongs to another notification.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -18359,7 +18435,7 @@
             ]
           }
         ],
-        "summary": "Mark one notification read.",
+        "summary": "Marks the selected recipient's assignment read once.",
         "tags": [
           "notification"
         ],
