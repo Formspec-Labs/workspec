@@ -355,13 +355,24 @@ impl WosRuntime {
         ));
 
         if !validation_passed(&validation) {
-            let emitted_event = remove_task_with_event(
-                &mut record.process,
-                task_index,
-                FAILURE_EVENT_EXTENSION_KEY,
-                actor_id,
-                &now_iso,
-            );
+            let emitted_event = if task
+                .extensions
+                .get(FAILURE_EVENT_EXTENSION_KEY)
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+            {
+                remove_task_with_event(
+                    &mut record.process,
+                    task_index,
+                    FAILURE_EVENT_EXTENSION_KEY,
+                    actor_id,
+                    &now_iso,
+                )
+            } else {
+                // Keep the active task intact when the workflow defines no failure transition
+                // so a caller can correct validation errors and retry.
+                None
+            };
             provenance.push(ProvenanceRecord::task_lifecycle(
                 &minter,
                 ProvenanceKind::TaskFailed,

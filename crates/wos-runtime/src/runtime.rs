@@ -6794,6 +6794,102 @@ mod tests {
         assert_eq!(instance.pending_events[0].event, "review.completed");
     }
 
+    #[test]
+    fn submit_task_response_validation_failed_without_failure_event_keeps_task_active() {
+        let kernel: KernelDocument = serde_json::from_value(serde_json::json!({
+            "$wosWorkflow": "1.0",
+            "url": "urn:test:submit-validation-retry-kernel",
+            "version": "1.0.0",
+            "lifecycle": {
+                "initialState": "open",
+                "states": {
+                    "open": {
+                        "type": "atomic"
+                    }
+                }
+            }
+        }))
+        .unwrap();
+
+        let mut runtime = runtime_with_kernel(kernel);
+        runtime
+            .create_process(CreateProcessRequest {
+                process_id: test_process_id("case-val-retry").to_string(),
+                tenant: None,
+                definition_url: "urn:test:submit-validation-retry-kernel".to_string(),
+                definition_version: "1.0.0".to_string(),
+                initial_case_state: None,
+            })
+            .unwrap();
+
+        let mut record = runtime
+            .store
+            .load_record(test_process_id("case-val-retry"))
+            .unwrap();
+        let mut task = manual_formspec_task(
+            test_process_id("case-val-retry"),
+            1,
+            Some("urn:mapping:response"),
+        );
+        let task_id = task.task_id.clone();
+        task.extensions.insert(
+            COMPLETION_EVENT_EXTENSION_KEY.to_string(),
+            serde_json::Value::String("review.completed".to_string()),
+        );
+        record.process.active_tasks.push(task);
+        runtime.store.save_record(record).unwrap();
+
+        let invalid = runtime
+            .submit_task_response(
+                &task_id,
+                integrity_canonical::ResponseJson::from_value(&(serde_json::json!({
+                    "status": "completed",
+                    "definitionUrl": "urn:formspec:review",
+                    "definitionVersion": "1.0.0",
+                    "data": { "approved": false }
+                })))
+                .unwrap(),
+                "reviewer",
+                Some("token-invalid"),
+            )
+            .unwrap();
+        assert!(matches!(
+            invalid,
+            TaskSubmissionResult::Failed {
+                ref code,
+                emitted_event: None
+            } if code == "validationFailed"
+        ));
+        let after_invalid = runtime
+            .store
+            .load_record(test_process_id("case-val-retry"))
+            .unwrap();
+        assert_eq!(after_invalid.process.active_tasks.len(), 1);
+        assert_eq!(after_invalid.process.active_tasks[0].task_id, task_id);
+        assert!(after_invalid
+            .provenance_log
+            .iter()
+            .any(|p| p.record_kind == ProvenanceKind::TaskFailed));
+
+        let valid = runtime
+            .submit_task_response(
+                &task_id,
+                integrity_canonical::ResponseJson::from_value(&(serde_json::json!({
+                    "status": "completed",
+                    "definitionUrl": "urn:formspec:review",
+                    "definitionVersion": "1.0.0",
+                    "data": { "approved": true }
+                })))
+                .unwrap(),
+                "reviewer",
+                Some("token-valid"),
+            )
+            .unwrap();
+        assert!(matches!(valid, TaskSubmissionResult::Completed { .. }));
+        let after_valid = runtime.load_process(test_process_id("case-val-retry")).unwrap();
+        assert!(after_valid.active_tasks.is_empty());
+    }
+
     /// Narrow integration harness: same policy floor as conformance SIG-013,
     /// but calls `WosRuntime::submit_task_response` directly (not only the
     /// `wos_conformance::run_fixture` harness).
