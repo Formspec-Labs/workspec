@@ -1,0 +1,1039 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.formspec.io/wos-api/review-memos/v1",
+  "title": "WOS API Review Memos and Per-Subject Reopen Isolation",
+  "description": "Closed, domain-neutral public API contract for multi-round item-level review memo finding threads, isolated single-child-subject reopens and amendments, and filtered per-subject review exports over immutable filed Responses (ADR 0170, ADR 0172, ADR 0176).",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ReviewFindingStatus"
+    },
+    {
+      "$ref": "#/$defs/ReviewFindingEntryKind"
+    },
+    {
+      "$ref": "#/$defs/ReviewFindingEntry"
+    },
+    {
+      "$ref": "#/$defs/ReviewFinding"
+    },
+    {
+      "$ref": "#/$defs/CaseReviewMemoResponse"
+    },
+    {
+      "$ref": "#/$defs/CreateReviewFindingRequest"
+    },
+    {
+      "$ref": "#/$defs/AppendReviewEntryRequest"
+    },
+    {
+      "$ref": "#/$defs/ResolveReviewFindingRequest"
+    },
+    {
+      "$ref": "#/$defs/SubjectReopenStatus"
+    },
+    {
+      "$ref": "#/$defs/SubjectReopenRecord"
+    },
+    {
+      "$ref": "#/$defs/CaseSubjectReopensResponse"
+    },
+    {
+      "$ref": "#/$defs/CreateSubjectReopenRequest"
+    },
+    {
+      "$ref": "#/$defs/RecordSubjectAmendmentRequest"
+    },
+    {
+      "$ref": "#/$defs/FilteredSubjectReviewExportRequest"
+    },
+    {
+      "$ref": "#/$defs/SubjectExportCanonicalResponse"
+    },
+    {
+      "$ref": "#/$defs/FilteredSubjectReviewExportResponse"
+    }
+  ],
+  "$defs": {
+    "ActorRef": {
+      "$ref": "https://schemas.formspec.io/wos-api/_common/v1#/$defs/ActorRef",
+      "description": "Stable actor reference from the identity/governance subsystem."
+    },
+    "WosResourceUrn": {
+      "$ref": "https://schemas.formspec.io/wos-api/_common/v1#/$defs/WosResourceUrn",
+      "description": "Public WOS API resource URN."
+    },
+    "AcceptedResponse": {
+      "$ref": "https://schemas.formspec.io/wos-api/case-file/v1#/$defs/AcceptedResponse",
+      "description": "Exact canonical filed Response preserving ADR 0170 decimal number text."
+    },
+    "PinnedSubject": {
+      "$ref": "https://schemas.formspec.io/wos-api/pinned-records/v1#/$defs/PinnedSubject",
+      "description": "Verified ADR 0172 subject identity."
+    },
+    "PinnedRecordReference": {
+      "$ref": "https://schemas.formspec.io/wos-api/pinned-records/v1#/$defs/PinnedRecordReference",
+      "description": "Authorized, ADR 0170 byte-hash-verified summary of a pinned filed Response."
+    },
+    "ReviewDisposition": {
+      "$ref": "https://schemas.formspec.io/wos-api/review-dispositions/v1#/$defs/ReviewDisposition",
+      "description": "Authorized, ADR 0170 byte-hash-verified review disposition record."
+    },
+    "ReviewFindingStatus": {
+      "type": "string",
+      "enum": [
+        "open",
+        "closed",
+        "after-action-recommended"
+      ],
+      "description": "Closed lifecycle status of a per-item review finding thread.",
+      "examples": [
+        "open",
+        "closed",
+        "after-action-recommended"
+      ]
+    },
+    "ReviewFindingEntryKind": {
+      "type": "string",
+      "enum": [
+        "action-required",
+        "respondent-response",
+        "reviewer-follow-up",
+        "resolution"
+      ],
+      "description": "Closed kind classifying each immutable round entry inside a review finding thread.",
+      "examples": [
+        "action-required",
+        "respondent-response",
+        "reviewer-follow-up",
+        "resolution"
+      ]
+    },
+    "ReviewFindingEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One immutable chronological entry inside a multi-round per-item review finding thread.",
+      "required": [
+        "entryId",
+        "round",
+        "entryKind",
+        "body",
+        "authorRef",
+        "recordedAt"
+      ],
+      "properties": {
+        "entryId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Stable unique identifier for this thread entry within the finding.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "1-based review cycle round number for this entry."
+        },
+        "entryKind": {
+          "$ref": "#/$defs/ReviewFindingEntryKind",
+          "description": "Role and turn classification of this entry in the multi-round exchange."
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Human-readable review memo finding, respondent response, follow-up, or resolution prose.",
+          "x-wos": {
+            "openStringKind": "prose"
+          }
+        },
+        "authorRef": {
+          "$ref": "#/$defs/ActorRef",
+          "description": "Canonical actor URN that recorded this thread entry."
+        },
+        "recordedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339 timestamp when this entry was recorded."
+        },
+        "amendedResponseId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional identifier of an amended immutable filed Response addressing this finding.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "amendedResponseHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Optional ADR 0170 SHA-256 handoff hash of the amended filed Response."
+        },
+        "provenanceRecordRef": {
+          "$ref": "#/$defs/WosResourceUrn",
+          "description": "Optional WOS case-ledger provenance record URN anchoring this entry."
+        }
+      },
+      "examples": [
+        {
+          "entryId": "entry-1",
+          "round": 1,
+          "entryKind": "action-required",
+          "body": "Provide supporting breakdown for line item total.",
+          "authorRef": "actor:human:reviewer-1",
+          "recordedAt": "2026-12-03T12:00:00Z"
+        }
+      ]
+    },
+    "ReviewFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Per-item multi-round review memo finding thread anchored to an immutable filed Response.",
+      "required": [
+        "findingId",
+        "caseLedgerId",
+        "responseId",
+        "responseHash",
+        "itemPath",
+        "status",
+        "currentRound",
+        "createdAt",
+        "updatedAt",
+        "createdBy",
+        "entries"
+      ],
+      "properties": {
+        "findingId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+          "description": "Stable unique finding identifier within the case.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "caseLedgerId": {
+          "$ref": "#/$defs/WosResourceUrn",
+          "description": "Authorized WOS case ledger URN owning this review memo."
+        },
+        "responseId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Exact immutable filed Response identifier anchored by this finding.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "responseHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Verified ADR 0170 SHA-256 handoff hash of the immutable filed Response."
+        },
+        "subject": {
+          "$ref": "#/$defs/PinnedSubject",
+          "description": "Optional verified ADR 0172 subject identity scoping this finding to a specific subject."
+        },
+        "itemPath": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^/",
+          "description": "RFC 6901 JSON Pointer rooted at Response.data identifying the reviewed item (or `/` for filing-level findings).",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "itemLabel": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional human-readable label naming the reviewed section or item.",
+          "x-wos": {
+            "openStringKind": "prose"
+          }
+        },
+        "status": {
+          "$ref": "#/$defs/ReviewFindingStatus",
+          "description": "Current resolution status of the finding (`open`, `closed`, or `after-action-recommended`)."
+        },
+        "currentRound": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Current 1-based round number for this finding thread."
+        },
+        "maxRounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Optional maximum number of review rounds permitted on this finding before resolution."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339 timestamp when the finding was opened."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339 timestamp of the latest thread entry or status change."
+        },
+        "createdBy": {
+          "$ref": "#/$defs/ActorRef",
+          "description": "Canonical actor URN that opened this finding."
+        },
+        "resolvedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional UTC RFC 3339 timestamp when the finding reached a resolved status."
+        },
+        "resolvedBy": {
+          "$ref": "#/$defs/ActorRef",
+          "description": "Optional canonical actor URN that resolved this finding."
+        },
+        "entries": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Chronological immutable entries recorded across review rounds.",
+          "items": {
+            "$ref": "#/$defs/ReviewFindingEntry"
+          }
+        }
+      },
+      "examples": [
+        {
+          "findingId": "finding-001",
+          "caseLedgerId": "urn:wos:example_case_01jqrpd32jf8xtx9qxkkv3rqsc",
+          "responseId": "resp_01j9example0000000000000001",
+          "responseHash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "itemPath": "/summary/totalAmount",
+          "itemLabel": "Summary Total Amount",
+          "status": "open",
+          "currentRound": 1,
+          "maxRounds": 3,
+          "createdAt": "2026-12-03T12:00:00Z",
+          "updatedAt": "2026-12-03T12:00:00Z",
+          "createdBy": "actor:human:reviewer-1",
+          "entries": [
+            {
+              "entryId": "entry-1",
+              "round": 1,
+              "entryKind": "action-required",
+              "body": "Provide supporting breakdown for line item total.",
+              "authorRef": "actor:human:reviewer-1",
+              "recordedAt": "2026-12-03T12:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    "CaseReviewMemoResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Authorized listing of multi-round review memo finding threads for one WOS case.",
+      "required": [
+        "caseLedgerId",
+        "parentResponseId",
+        "parentResponseHash",
+        "findings"
+      ],
+      "properties": {
+        "caseLedgerId": {
+          "$ref": "#/$defs/WosResourceUrn",
+          "description": "Authorized WOS case ledger URN."
+        },
+        "parentResponseId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Verified filed parent Response identifier for this case.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "parentResponseHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Verified ADR 0170 SHA-256 handoff hash of the case's filed parent Response."
+        },
+        "findings": {
+          "type": "array",
+          "description": "Chronological review finding threads recorded for this case.",
+          "items": {
+            "$ref": "#/$defs/ReviewFinding"
+          }
+        }
+      },
+      "examples": [
+        {
+          "caseLedgerId": "urn:wos:example_case_01jqrpd32jf8xtx9qxkkv3rqsc",
+          "parentResponseId": "resp_01j9example0000000000000000",
+          "parentResponseHash": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+          "findings": []
+        }
+      ]
+    },
+    "CreateReviewFindingRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Request opening a new Round 1 action-required review finding against an immutable filed Response.",
+      "required": [
+        "responseId",
+        "responseHash",
+        "itemPath",
+        "body"
+      ],
+      "properties": {
+        "responseId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Exact immutable filed Response identifier (parent or pinned child).",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "responseHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Exact ADR 0170 SHA-256 handoff hash of the immutable filed Response."
+        },
+        "subject": {
+          "$ref": "#/$defs/PinnedSubject",
+          "description": "Optional verified subject identity scoping this finding to a specific subject."
+        },
+        "itemPath": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^/",
+          "description": "RFC 6901 JSON Pointer rooted at Response.data identifying the reviewed item.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "itemLabel": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional human-readable label for the reviewed item.",
+          "x-wos": {
+            "openStringKind": "prose"
+          }
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Round 1 action-required prompt recorded by the reviewer.",
+          "x-wos": {
+            "openStringKind": "prose"
+          }
+        },
+        "maxRounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Optional maximum review round bound (for example, 3)."
+        }
+      },
+      "examples": [
+        {
+          "responseId": "resp_01j9example0000000000000001",
+          "responseHash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "itemPath": "/summary/totalAmount",
+          "itemLabel": "Summary Total Amount",
+          "body": "Provide supporting breakdown for line item total.",
+          "maxRounds": 3
+        }
+      ]
+    },
+    "AppendReviewEntryRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Request appending a respondent response or reviewer follow-up round entry to an open review finding.",
+      "required": [
+        "entryKind",
+        "body"
+      ],
+      "properties": {
+        "entryKind": {
+          "type": "string",
+          "enum": [
+            "action-required",
+            "respondent-response",
+            "reviewer-follow-up"
+          ],
+          "description": "Kind of entry to append (`respondent-response` answers the current round; `reviewer-follow-up` or `action-required` opens the next round after a respondent response)."
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Human-readable response or follow-up comment.",
+          "x-wos": {
+            "openStringKind": "prose"
+          }
+        },
+        "amendedResponseId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional identifier of an amended filed Response submitted in response to this finding.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "amendedResponseHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Optional ADR 0170 SHA-256 handoff hash pairing with `amendedResponseId`."
+        }
+      },
+      "examples": [
+        {
+          "entryKind": "respondent-response",
+          "body": "Attached updated calculation reconciling the reported line item."
+        }
+      ]
+    },
+    "ResolveReviewFindingRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Request transitioning a review finding to `closed`, `after-action-recommended`, or `open` with a resolution note.",
+      "required": [
+        "status",
+        "body"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/ReviewFindingStatus",
+          "description": "Target finding status (`closed`, `after-action-recommended`, or `open`)."
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Mandatory human-readable rationale explaining the resolution or reopen decision.",
+          "x-wos": {
+            "openStringKind": "prose"
+          }
+        }
+      },
+      "examples": [
+        {
+          "status": "after-action-recommended",
+          "body": "Accepted for current cycle; address reconciliation methodology in next cycle."
+        }
+      ]
+    },
+    "SubjectReopenStatus": {
+      "type": "string",
+      "enum": [
+        "open",
+        "amended",
+        "completed"
+      ],
+      "description": "Closed lifecycle status of an isolated single-subject reopen record.",
+      "examples": [
+        "open",
+        "amended",
+        "completed"
+      ]
+    },
+    "SubjectReopenRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Tamper-evident record reopening exactly one child subject's pinned filing without blocking or disclosing sibling subjects.",
+      "required": [
+        "reopenId",
+        "caseLedgerId",
+        "subject",
+        "originalResponseId",
+        "originalResponseHash",
+        "reason",
+        "status",
+        "reopenedAt",
+        "reopenedBy"
+      ],
+      "properties": {
+        "reopenId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+          "description": "Stable unique identifier for this isolated subject reopen.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "caseLedgerId": {
+          "$ref": "#/$defs/WosResourceUrn",
+          "description": "Parent or owning WOS case ledger URN where the reopen was initiated."
+        },
+        "targetCaseLedgerId": {
+          "$ref": "#/$defs/WosResourceUrn",
+          "description": "Optional child WOS case ledger URN when the reopened child filing has its own scoped case."
+        },
+        "subject": {
+          "$ref": "#/$defs/PinnedSubject",
+          "description": "Exact ADR 0172 subject identity isolated by this reopen."
+        },
+        "originalResponseId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Exact filed Response identifier reopened for this subject.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "originalResponseHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Verified ADR 0170 SHA-256 handoff hash of the original reopened Response."
+        },
+        "outcomeUri": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional deployment-configured reopen outcome URI recorded on the reopened decision record.",
+          "x-wos": {
+            "openStringKind": "uri"
+          }
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Human-readable justification for reopening this specific subject.",
+          "x-wos": {
+            "openStringKind": "prose"
+          }
+        },
+        "status": {
+          "$ref": "#/$defs/SubjectReopenStatus",
+          "description": "Current status of this isolated reopen (`open`, `amended`, or `completed`)."
+        },
+        "reopenedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339 timestamp when the reopen took effect."
+        },
+        "reopenedBy": {
+          "$ref": "#/$defs/ActorRef",
+          "description": "Canonical actor URN that initiated the isolated reopen."
+        },
+        "amendedResponseId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional identifier of the newly filed immutable amended Response linked to this reopen.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "amendedResponseHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Optional ADR 0170 SHA-256 handoff hash of the linked amended Response."
+        },
+        "amendedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional UTC RFC 3339 timestamp when the amendment was linked."
+        },
+        "amendedBy": {
+          "$ref": "#/$defs/ActorRef",
+          "description": "Optional canonical actor URN that recorded the amendment linkage."
+        },
+        "provenanceRecordRef": {
+          "$ref": "#/$defs/WosResourceUrn",
+          "description": "Optional WOS case-ledger provenance record URN anchoring this reopen."
+        }
+      },
+      "examples": [
+        {
+          "reopenId": "reopen-001",
+          "caseLedgerId": "urn:wos:example_case_01jqrpd32jf8xtx9qxkkv3rqsc",
+          "subject": {
+            "id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "type": "urn:example:subject:org-period",
+            "keys": [
+              {
+                "key": "org_id",
+                "dataType": "string",
+                "stringValue": "org-b"
+              },
+              {
+                "key": "period",
+                "dataType": "integer",
+                "integerValue": 2025
+              }
+            ]
+          },
+          "originalResponseId": "resp_01j9example0000000000000002",
+          "originalResponseHash": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+          "outcomeUri": "https://example.org/outcomes/reopened",
+          "reason": "Correct numeric reconciliation discrepancy for org-b without holding back compliant siblings.",
+          "status": "open",
+          "reopenedAt": "2026-12-03T12:10:00Z",
+          "reopenedBy": "actor:human:reviewer-1"
+        }
+      ]
+    },
+    "CaseSubjectReopensResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Authorized listing of isolated single-subject reopen records associated with a case.",
+      "required": [
+        "caseLedgerId",
+        "items"
+      ],
+      "properties": {
+        "caseLedgerId": {
+          "$ref": "#/$defs/WosResourceUrn",
+          "description": "Authorized WOS case ledger URN."
+        },
+        "items": {
+          "type": "array",
+          "description": "Chronological isolated subject reopen records for this case.",
+          "items": {
+            "$ref": "#/$defs/SubjectReopenRecord"
+          }
+        }
+      },
+      "examples": [
+        {
+          "caseLedgerId": "urn:wos:example_case_01jqrpd32jf8xtx9qxkkv3rqsc",
+          "items": []
+        }
+      ]
+    },
+    "CreateSubjectReopenRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Request initiating an isolated reopen for one specific child subject and pinned filing.",
+      "required": [
+        "subject",
+        "responseId",
+        "responseHash",
+        "reason"
+      ],
+      "properties": {
+        "subject": {
+          "$ref": "#/$defs/PinnedSubject",
+          "description": "Exact ADR 0172 subject identity to reopen in isolation."
+        },
+        "responseId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Exact filed Response identifier for the target subject.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "responseHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Exact ADR 0170 SHA-256 handoff hash of the target subject's filed Response."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Human-readable justification for reopening this subject.",
+          "x-wos": {
+            "openStringKind": "prose"
+          }
+        },
+        "outcomeUri": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional deployment-configured outcome URI mapped to `reopened`. Defaults to the deployment's configured `reopened` outcome URI.",
+          "x-wos": {
+            "openStringKind": "uri"
+          }
+        }
+      },
+      "examples": [
+        {
+          "subject": {
+            "id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "type": "urn:example:subject:org-period",
+            "keys": [
+              {
+                "key": "org_id",
+                "dataType": "string",
+                "stringValue": "org-b"
+              }
+            ]
+          },
+          "responseId": "resp_01j9example0000000000000002",
+          "responseHash": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+          "reason": "Correct numeric reconciliation discrepancy for org-b."
+        }
+      ]
+    },
+    "RecordSubjectAmendmentRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Request linking an immutable amended filed Response to an open single-subject reopen record.",
+      "required": [
+        "amendedResponseId",
+        "amendedResponseHash"
+      ],
+      "properties": {
+        "amendedResponseId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Exact identifier of the newly filed immutable amended Response.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "amendedResponseHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Exact ADR 0170 SHA-256 handoff hash of the amended filed Response."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Optional human-readable note summarizing the amendment.",
+          "x-wos": {
+            "openStringKind": "prose"
+          }
+        }
+      },
+      "examples": [
+        {
+          "amendedResponseId": "resp_01j9example0000000000000003",
+          "amendedResponseHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "note": "Submitted corrected reconciliation values for org-b."
+        }
+      ]
+    },
+    "FilteredSubjectReviewExportRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Request for a sibling-isolated review export filtered strictly to one exact ADR 0172 subject.",
+      "required": [
+        "subject"
+      ],
+      "properties": {
+        "subject": {
+          "$ref": "#/$defs/PinnedSubject",
+          "description": "Exact ADR 0172 subject identity to isolate and export."
+        },
+        "includeDispositions": {
+          "type": "boolean",
+          "description": "Include verified review dispositions for this subject's filings. Defaults to true."
+        },
+        "includeFindings": {
+          "type": "boolean",
+          "description": "Include multi-round review memo findings scoped to this subject. Defaults to true."
+        },
+        "includeReopens": {
+          "type": "boolean",
+          "description": "Include isolated reopen/amendment records for this subject. Defaults to true."
+        },
+        "includeCanonicalResponse": {
+          "type": "boolean",
+          "description": "Include ADR 0170 verified canonical Response JSON for this subject's filings (requires `task.read` entitlement). Defaults to false."
+        }
+      },
+      "examples": [
+        {
+          "subject": {
+            "id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "type": "urn:example:subject:org-period",
+            "keys": [
+              {
+                "key": "org_id",
+                "dataType": "string",
+                "stringValue": "org-b"
+              }
+            ]
+          },
+          "includeDispositions": true,
+          "includeFindings": true,
+          "includeReopens": true,
+          "includeCanonicalResponse": false
+        }
+      ]
+    },
+    "SubjectExportCanonicalResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One ADR 0170 verified canonical Response included inside a filtered per-subject review export.",
+      "required": [
+        "responseId",
+        "responseHash",
+        "definitionUrl",
+        "definitionVersion",
+        "canonicalResponse"
+      ],
+      "properties": {
+        "responseId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Verified filed Response identifier.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "responseHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Verified ADR 0170 SHA-256 handoff hash of the canonical Response."
+        },
+        "definitionUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Exact Definition URL of the exported Response."
+        },
+        "definitionVersion": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Exact Definition version of the exported Response.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          }
+        },
+        "acceptedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional UTC RFC 3339 acceptance timestamp."
+        },
+        "canonicalResponse": {
+          "$ref": "#/$defs/AcceptedResponse",
+          "description": "Exact canonical Response JSON preserving ADR 0170 decimal numbers."
+        }
+      },
+      "examples": [
+        {
+          "responseId": "resp_01j9example0000000000000002",
+          "responseHash": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+          "definitionUrl": "https://example.org/forms/org-report",
+          "definitionVersion": "1.0.0",
+          "canonicalResponse": {
+            "$formspecResponse": "1.0",
+            "id": "resp_01j9example0000000000000002",
+            "definitionUrl": "https://example.org/forms/org-report",
+            "definitionVersion": "1.0.0",
+            "status": "completed",
+            "data": {
+              "declaredAmount": 42.5
+            }
+          }
+        }
+      ]
+    },
+    "FilteredSubjectReviewExportResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Sibling-isolated review export strictly filtered to one exact subject, guaranteeing zero disclosure of sibling subjects.",
+      "required": [
+        "caseLedgerId",
+        "subject",
+        "exportedAt",
+        "exportDigest",
+        "siblingIsolationVerified",
+        "filings",
+        "dispositions",
+        "findings",
+        "reopens",
+        "canonicalResponses"
+      ],
+      "properties": {
+        "caseLedgerId": {
+          "$ref": "#/$defs/WosResourceUrn",
+          "description": "Authorized WOS case ledger URN from which the per-subject review package was exported."
+        },
+        "subject": {
+          "$ref": "#/$defs/PinnedSubject",
+          "description": "Exact ADR 0172 subject identity exported in this package."
+        },
+        "exportedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339 timestamp when this filtered export was assembled."
+        },
+        "exportDigest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Deterministic SHA-256 digest computed over canonical JSON of the exported subject payload."
+        },
+        "siblingIsolationVerified": {
+          "type": "boolean",
+          "description": "True when every exported filing, disposition, finding, reopen, and response was strictly verified to match the requested subject with zero sibling disclosure."
+        },
+        "filings": {
+          "type": "array",
+          "description": "Verified filing references strictly matching the requested subject.",
+          "items": {
+            "$ref": "#/$defs/PinnedRecordReference"
+          }
+        },
+        "dispositions": {
+          "type": "array",
+          "description": "Verified review dispositions strictly matching this subject's filings.",
+          "items": {
+            "$ref": "#/$defs/ReviewDisposition"
+          }
+        },
+        "findings": {
+          "type": "array",
+          "description": "Multi-round review memo findings strictly scoped to the requested subject.",
+          "items": {
+            "$ref": "#/$defs/ReviewFinding"
+          }
+        },
+        "reopens": {
+          "type": "array",
+          "description": "Isolated subject reopen/amendment records strictly matching the requested subject.",
+          "items": {
+            "$ref": "#/$defs/SubjectReopenRecord"
+          }
+        },
+        "canonicalResponses": {
+          "type": "array",
+          "description": "Optional ADR 0170 verified canonical Responses for this subject when requested and authorized under `task.read`.",
+          "items": {
+            "$ref": "#/$defs/SubjectExportCanonicalResponse"
+          }
+        }
+      },
+      "examples": [
+        {
+          "caseLedgerId": "urn:wos:example_case_01jqrpd32jf8xtx9qxkkv3rqsc",
+          "subject": {
+            "id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "type": "urn:example:subject:org-period",
+            "keys": [
+              {
+                "key": "org_id",
+                "dataType": "string",
+                "stringValue": "org-b"
+              }
+            ]
+          },
+          "exportedAt": "2026-12-03T12:15:00Z",
+          "exportDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "siblingIsolationVerified": true,
+          "filings": [],
+          "dispositions": [],
+          "findings": [],
+          "reopens": [],
+          "canonicalResponses": []
+        }
+      ]
+    }
+  }
+}

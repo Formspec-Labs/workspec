@@ -563,6 +563,55 @@
         ],
         "type": "object"
       },
+      "AppendReviewEntryRequest": {
+        "additionalProperties": false,
+        "description": "Request appending a respondent response or reviewer follow-up round entry to an open review finding.",
+        "examples": [
+          {
+            "body": "Attached updated calculation reconciling the reported line item.",
+            "entryKind": "respondent-response"
+          }
+        ],
+        "properties": {
+          "amendedResponseHash": {
+            "description": "Optional ADR 0170 SHA-256 handoff hash pairing with `amendedResponseId`.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "amendedResponseId": {
+            "description": "Optional identifier of an amended filed Response submitted in response to this finding.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "body": {
+            "description": "Human-readable response or follow-up comment.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "prose"
+            }
+          },
+          "entryKind": {
+            "description": "Kind of entry to append (`respondent-response` answers the current round; `reviewer-follow-up` or `action-required` opens the next round after a respondent response).",
+            "enum": [
+              "action-required",
+              "respondent-response",
+              "reviewer-follow-up"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "entryKind",
+          "body"
+        ],
+        "type": "object"
+      },
       "ApplicantAgentSummary": {
         "additionalProperties": false,
         "description": "Single agent's role in this case as projected for the applicant view (EU AI Act Art. 13; OMB M-24-10; ai-integration.md §12.1-§12.2 line 592-604). The applicant has the right to know that AI participated and in what capacity, but NOT to know the model identifier, version, internal autonomy posture, or proprietary configuration. This shape carries only the disclosure-load-bearing fields.",
@@ -1999,11 +2048,15 @@
         "enum": [
           "returned",
           "accepted",
+          "accepted-with-comments",
+          "best-and-final",
           "closed-without-acceptance",
           "reopened"
         ],
         "examples": [
           "accepted",
+          "accepted-with-comments",
+          "best-and-final",
           "returned",
           "closed-without-acceptance",
           "reopened"
@@ -2593,6 +2646,52 @@
           }
         ]
       },
+      "CaseReviewMemoResponse": {
+        "additionalProperties": false,
+        "description": "Authorized listing of multi-round review memo finding threads for one WOS case.",
+        "examples": [
+          {
+            "caseLedgerId": "urn:wos:example_case_01jqrpd32jf8xtx9qxkkv3rqsc",
+            "findings": [],
+            "parentResponseHash": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+            "parentResponseId": "resp_01j9example0000000000000000"
+          }
+        ],
+        "properties": {
+          "caseLedgerId": {
+            "$ref": "#/components/schemas/WosResourceUrn",
+            "description": "Authorized WOS case ledger URN."
+          },
+          "findings": {
+            "description": "Chronological review finding threads recorded for this case.",
+            "items": {
+              "$ref": "#/components/schemas/ReviewFinding"
+            },
+            "type": "array"
+          },
+          "parentResponseHash": {
+            "description": "Verified ADR 0170 SHA-256 handoff hash of the case's filed parent Response.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "parentResponseId": {
+            "description": "Verified filed parent Response identifier for this case.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          }
+        },
+        "required": [
+          "caseLedgerId",
+          "parentResponseId",
+          "parentResponseHash",
+          "findings"
+        ],
+        "type": "object"
+      },
       "CaseStateMutation": {
         "additionalProperties": false,
         "description": "Single field-level case-state mutation event (ADR 0082 D-6). Replaces the explicit anti-design `caseStateMutations: Record<string, unknown>` from the prior `case-portal/src/ports/types.ts`: the wire shape requires `fieldPath`, `newValue`, `mutationKind`, and `verificationLevel`, so an open-taxonomy mutation bag is structurally inexpressible.",
@@ -2666,6 +2765,34 @@
           "active",
           "genesis"
         ]
+      },
+      "CaseSubjectReopensResponse": {
+        "additionalProperties": false,
+        "description": "Authorized listing of isolated single-subject reopen records associated with a case.",
+        "examples": [
+          {
+            "caseLedgerId": "urn:wos:example_case_01jqrpd32jf8xtx9qxkkv3rqsc",
+            "items": []
+          }
+        ],
+        "properties": {
+          "caseLedgerId": {
+            "$ref": "#/components/schemas/WosResourceUrn",
+            "description": "Authorized WOS case ledger URN."
+          },
+          "items": {
+            "description": "Chronological isolated subject reopen records for this case.",
+            "items": {
+              "$ref": "#/components/schemas/SubjectReopenRecord"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "caseLedgerId",
+          "items"
+        ],
+        "type": "object"
       },
       "CaseView": {
         "additionalProperties": false,
@@ -3834,6 +3961,146 @@
         },
         "required": [
           "input"
+        ],
+        "type": "object"
+      },
+      "CreateReviewFindingRequest": {
+        "additionalProperties": false,
+        "description": "Request opening a new Round 1 action-required review finding against an immutable filed Response.",
+        "examples": [
+          {
+            "body": "Provide supporting breakdown for line item total.",
+            "itemLabel": "Summary Total Amount",
+            "itemPath": "/summary/totalAmount",
+            "maxRounds": 3,
+            "responseHash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "responseId": "resp_01j9example0000000000000001"
+          }
+        ],
+        "properties": {
+          "body": {
+            "description": "Round 1 action-required prompt recorded by the reviewer.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "prose"
+            }
+          },
+          "itemLabel": {
+            "description": "Optional human-readable label for the reviewed item.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "prose"
+            }
+          },
+          "itemPath": {
+            "description": "RFC 6901 JSON Pointer rooted at Response.data identifying the reviewed item.",
+            "minLength": 1,
+            "pattern": "^/",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "maxRounds": {
+            "description": "Optional maximum review round bound (for example, 3).",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "responseHash": {
+            "description": "Exact ADR 0170 SHA-256 handoff hash of the immutable filed Response.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "responseId": {
+            "description": "Exact immutable filed Response identifier (parent or pinned child).",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "subject": {
+            "$ref": "#/components/schemas/PinnedSubject",
+            "description": "Optional verified subject identity scoping this finding to a specific subject."
+          }
+        },
+        "required": [
+          "responseId",
+          "responseHash",
+          "itemPath",
+          "body"
+        ],
+        "type": "object"
+      },
+      "CreateSubjectReopenRequest": {
+        "additionalProperties": false,
+        "description": "Request initiating an isolated reopen for one specific child subject and pinned filing.",
+        "examples": [
+          {
+            "reason": "Correct numeric reconciliation discrepancy for org-b.",
+            "responseHash": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+            "responseId": "resp_01j9example0000000000000002",
+            "subject": {
+              "id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "keys": [
+                {
+                  "dataType": "string",
+                  "key": "org_id",
+                  "stringValue": "org-b"
+                }
+              ],
+              "type": "urn:example:subject:org-period"
+            }
+          }
+        ],
+        "properties": {
+          "outcomeUri": {
+            "description": "Optional deployment-configured outcome URI mapped to `reopened`. Defaults to the deployment's configured `reopened` outcome URI.",
+            "format": "uri",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "uri"
+            }
+          },
+          "reason": {
+            "description": "Human-readable justification for reopening this subject.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "prose"
+            }
+          },
+          "responseHash": {
+            "description": "Exact ADR 0170 SHA-256 handoff hash of the target subject's filed Response.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "responseId": {
+            "description": "Exact filed Response identifier for the target subject.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "subject": {
+            "$ref": "#/components/schemas/PinnedSubject",
+            "description": "Exact ADR 0172 subject identity to reopen in isolation."
+          }
+        },
+        "required": [
+          "subject",
+          "responseId",
+          "responseHash",
+          "reason"
         ],
         "type": "object"
       },
@@ -5451,6 +5718,155 @@
             "determinationCounterfactual"
           ]
         }
+      },
+      "FilteredSubjectReviewExportRequest": {
+        "additionalProperties": false,
+        "description": "Request for a sibling-isolated review export filtered strictly to one exact ADR 0172 subject.",
+        "examples": [
+          {
+            "includeCanonicalResponse": false,
+            "includeDispositions": true,
+            "includeFindings": true,
+            "includeReopens": true,
+            "subject": {
+              "id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "keys": [
+                {
+                  "dataType": "string",
+                  "key": "org_id",
+                  "stringValue": "org-b"
+                }
+              ],
+              "type": "urn:example:subject:org-period"
+            }
+          }
+        ],
+        "properties": {
+          "includeCanonicalResponse": {
+            "description": "Include ADR 0170 verified canonical Response JSON for this subject's filings (requires `task.read` entitlement). Defaults to false.",
+            "type": "boolean"
+          },
+          "includeDispositions": {
+            "description": "Include verified review dispositions for this subject's filings. Defaults to true.",
+            "type": "boolean"
+          },
+          "includeFindings": {
+            "description": "Include multi-round review memo findings scoped to this subject. Defaults to true.",
+            "type": "boolean"
+          },
+          "includeReopens": {
+            "description": "Include isolated reopen/amendment records for this subject. Defaults to true.",
+            "type": "boolean"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/PinnedSubject",
+            "description": "Exact ADR 0172 subject identity to isolate and export."
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "type": "object"
+      },
+      "FilteredSubjectReviewExportResponse": {
+        "additionalProperties": false,
+        "description": "Sibling-isolated review export strictly filtered to one exact subject, guaranteeing zero disclosure of sibling subjects.",
+        "examples": [
+          {
+            "canonicalResponses": [],
+            "caseLedgerId": "urn:wos:example_case_01jqrpd32jf8xtx9qxkkv3rqsc",
+            "dispositions": [],
+            "exportDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "exportedAt": "2026-12-03T12:15:00Z",
+            "filings": [],
+            "findings": [],
+            "reopens": [],
+            "siblingIsolationVerified": true,
+            "subject": {
+              "id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "keys": [
+                {
+                  "dataType": "string",
+                  "key": "org_id",
+                  "stringValue": "org-b"
+                }
+              ],
+              "type": "urn:example:subject:org-period"
+            }
+          }
+        ],
+        "properties": {
+          "canonicalResponses": {
+            "description": "Optional ADR 0170 verified canonical Responses for this subject when requested and authorized under `task.read`.",
+            "items": {
+              "$ref": "#/components/schemas/SubjectExportCanonicalResponse"
+            },
+            "type": "array"
+          },
+          "caseLedgerId": {
+            "$ref": "#/components/schemas/WosResourceUrn",
+            "description": "Authorized WOS case ledger URN from which the per-subject review package was exported."
+          },
+          "dispositions": {
+            "description": "Verified review dispositions strictly matching this subject's filings.",
+            "items": {
+              "$ref": "#/components/schemas/ReviewDisposition"
+            },
+            "type": "array"
+          },
+          "exportDigest": {
+            "description": "Deterministic SHA-256 digest computed over canonical JSON of the exported subject payload.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "exportedAt": {
+            "description": "UTC RFC 3339 timestamp when this filtered export was assembled.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "filings": {
+            "description": "Verified filing references strictly matching the requested subject.",
+            "items": {
+              "$ref": "#/components/schemas/PinnedRecordReference"
+            },
+            "type": "array"
+          },
+          "findings": {
+            "description": "Multi-round review memo findings strictly scoped to the requested subject.",
+            "items": {
+              "$ref": "#/components/schemas/ReviewFinding"
+            },
+            "type": "array"
+          },
+          "reopens": {
+            "description": "Isolated subject reopen/amendment records strictly matching the requested subject.",
+            "items": {
+              "$ref": "#/components/schemas/SubjectReopenRecord"
+            },
+            "type": "array"
+          },
+          "siblingIsolationVerified": {
+            "description": "True when every exported filing, disposition, finding, reopen, and response was strictly verified to match the requested subject with zero sibling disclosure.",
+            "type": "boolean"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/PinnedSubject",
+            "description": "Exact ADR 0172 subject identity exported in this package."
+          }
+        },
+        "required": [
+          "caseLedgerId",
+          "subject",
+          "exportedAt",
+          "exportDigest",
+          "siblingIsolationVerified",
+          "filings",
+          "dispositions",
+          "findings",
+          "reopens",
+          "canonicalResponses"
+        ],
+        "type": "object"
       },
       "HoldEntry": {
         "additionalProperties": false,
@@ -8719,6 +9135,47 @@
         },
         "type": "array"
       },
+      "RecordSubjectAmendmentRequest": {
+        "additionalProperties": false,
+        "description": "Request linking an immutable amended filed Response to an open single-subject reopen record.",
+        "examples": [
+          {
+            "amendedResponseHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "amendedResponseId": "resp_01j9example0000000000000003",
+            "note": "Submitted corrected reconciliation values for org-b."
+          }
+        ],
+        "properties": {
+          "amendedResponseHash": {
+            "description": "Exact ADR 0170 SHA-256 handoff hash of the amended filed Response.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "amendedResponseId": {
+            "description": "Exact identifier of the newly filed immutable amended Response.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "note": {
+            "description": "Optional human-readable note summarizing the amendment.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "prose"
+            }
+          }
+        },
+        "required": [
+          "amendedResponseId",
+          "amendedResponseHash"
+        ],
+        "type": "object"
+      },
       "RecordTimestamp": {
         "description": "Actual processor timestamp of the original native provenance record, retained as an RFC 3339 timestamp without reinterpretation.",
         "examples": [
@@ -9456,6 +9913,36 @@
           "counterfactualTierRecorded"
         ]
       },
+      "ResolveReviewFindingRequest": {
+        "additionalProperties": false,
+        "description": "Request transitioning a review finding to `closed`, `after-action-recommended`, or `open` with a resolution note.",
+        "examples": [
+          {
+            "body": "Accepted for current cycle; address reconciliation methodology in next cycle.",
+            "status": "after-action-recommended"
+          }
+        ],
+        "properties": {
+          "body": {
+            "description": "Mandatory human-readable rationale explaining the resolution or reopen decision.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "prose"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReviewFindingStatus",
+            "description": "Target finding status (`closed`, `after-action-recommended`, or `open`)."
+          }
+        },
+        "required": [
+          "status",
+          "body"
+        ],
+        "type": "object"
+      },
       "ResponseValue": {
         "description": "Response payload submitted by the actor, carried as an opaque JSON value (typically an object). The structural contract for this value is the workflow's task contract (Kernel S7.2 + governance S10), resolved via the task's `contractRef`, `definitionUrl`, and `definitionVersion`. The reference server validates the payload against the resolved contract at submission time; this contract treats the value as opaque-shaped. The wire posture matches `CaseStateMutation.previousValue` / `newValue` and `EvaluationResult.mutations[].newValue` — any JSON value, validated downstream against the workflow.",
         "examples": [
@@ -9831,6 +10318,258 @@
           "items"
         ],
         "type": "object"
+      },
+      "ReviewFinding": {
+        "additionalProperties": false,
+        "description": "Per-item multi-round review memo finding thread anchored to an immutable filed Response.",
+        "examples": [
+          {
+            "caseLedgerId": "urn:wos:example_case_01jqrpd32jf8xtx9qxkkv3rqsc",
+            "createdAt": "2026-12-03T12:00:00Z",
+            "createdBy": "actor:human:reviewer-1",
+            "currentRound": 1,
+            "entries": [
+              {
+                "authorRef": "actor:human:reviewer-1",
+                "body": "Provide supporting breakdown for line item total.",
+                "entryId": "entry-1",
+                "entryKind": "action-required",
+                "recordedAt": "2026-12-03T12:00:00Z",
+                "round": 1
+              }
+            ],
+            "findingId": "finding-001",
+            "itemLabel": "Summary Total Amount",
+            "itemPath": "/summary/totalAmount",
+            "maxRounds": 3,
+            "responseHash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "responseId": "resp_01j9example0000000000000001",
+            "status": "open",
+            "updatedAt": "2026-12-03T12:00:00Z"
+          }
+        ],
+        "properties": {
+          "caseLedgerId": {
+            "$ref": "#/components/schemas/WosResourceUrn",
+            "description": "Authorized WOS case ledger URN owning this review memo."
+          },
+          "createdAt": {
+            "description": "UTC RFC 3339 timestamp when the finding was opened.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "$ref": "#/components/schemas/ActorRef",
+            "description": "Canonical actor URN that opened this finding."
+          },
+          "currentRound": {
+            "description": "Current 1-based round number for this finding thread.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "entries": {
+            "description": "Chronological immutable entries recorded across review rounds.",
+            "items": {
+              "$ref": "#/components/schemas/ReviewFindingEntry"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "findingId": {
+            "description": "Stable unique finding identifier within the case.",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "itemLabel": {
+            "description": "Optional human-readable label naming the reviewed section or item.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "prose"
+            }
+          },
+          "itemPath": {
+            "description": "RFC 6901 JSON Pointer rooted at Response.data identifying the reviewed item (or `/` for filing-level findings).",
+            "minLength": 1,
+            "pattern": "^/",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "maxRounds": {
+            "description": "Optional maximum number of review rounds permitted on this finding before resolution.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "resolvedAt": {
+            "description": "Optional UTC RFC 3339 timestamp when the finding reached a resolved status.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "resolvedBy": {
+            "$ref": "#/components/schemas/ActorRef",
+            "description": "Optional canonical actor URN that resolved this finding."
+          },
+          "responseHash": {
+            "description": "Verified ADR 0170 SHA-256 handoff hash of the immutable filed Response.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "responseId": {
+            "description": "Exact immutable filed Response identifier anchored by this finding.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReviewFindingStatus",
+            "description": "Current resolution status of the finding (`open`, `closed`, or `after-action-recommended`)."
+          },
+          "subject": {
+            "$ref": "#/components/schemas/PinnedSubject",
+            "description": "Optional verified ADR 0172 subject identity scoping this finding to a specific subject."
+          },
+          "updatedAt": {
+            "description": "UTC RFC 3339 timestamp of the latest thread entry or status change.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "findingId",
+          "caseLedgerId",
+          "responseId",
+          "responseHash",
+          "itemPath",
+          "status",
+          "currentRound",
+          "createdAt",
+          "updatedAt",
+          "createdBy",
+          "entries"
+        ],
+        "type": "object"
+      },
+      "ReviewFindingEntry": {
+        "additionalProperties": false,
+        "description": "One immutable chronological entry inside a multi-round per-item review finding thread.",
+        "examples": [
+          {
+            "authorRef": "actor:human:reviewer-1",
+            "body": "Provide supporting breakdown for line item total.",
+            "entryId": "entry-1",
+            "entryKind": "action-required",
+            "recordedAt": "2026-12-03T12:00:00Z",
+            "round": 1
+          }
+        ],
+        "properties": {
+          "amendedResponseHash": {
+            "description": "Optional ADR 0170 SHA-256 handoff hash of the amended filed Response.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "amendedResponseId": {
+            "description": "Optional identifier of an amended immutable filed Response addressing this finding.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "authorRef": {
+            "$ref": "#/components/schemas/ActorRef",
+            "description": "Canonical actor URN that recorded this thread entry."
+          },
+          "body": {
+            "description": "Human-readable review memo finding, respondent response, follow-up, or resolution prose.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "prose"
+            }
+          },
+          "entryId": {
+            "description": "Stable unique identifier for this thread entry within the finding.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "entryKind": {
+            "$ref": "#/components/schemas/ReviewFindingEntryKind",
+            "description": "Role and turn classification of this entry in the multi-round exchange."
+          },
+          "provenanceRecordRef": {
+            "$ref": "#/components/schemas/WosResourceUrn",
+            "description": "Optional WOS case-ledger provenance record URN anchoring this entry."
+          },
+          "recordedAt": {
+            "description": "UTC RFC 3339 timestamp when this entry was recorded.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "round": {
+            "description": "1-based review cycle round number for this entry.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entryId",
+          "round",
+          "entryKind",
+          "body",
+          "authorRef",
+          "recordedAt"
+        ],
+        "type": "object"
+      },
+      "ReviewFindingEntryKind": {
+        "description": "Closed kind classifying each immutable round entry inside a review finding thread.",
+        "enum": [
+          "action-required",
+          "respondent-response",
+          "reviewer-follow-up",
+          "resolution"
+        ],
+        "examples": [
+          "action-required",
+          "respondent-response",
+          "reviewer-follow-up",
+          "resolution"
+        ],
+        "type": "string"
+      },
+      "ReviewFindingStatus": {
+        "description": "Closed lifecycle status of a per-item review finding thread.",
+        "enum": [
+          "open",
+          "closed",
+          "after-action-recommended"
+        ],
+        "examples": [
+          "open",
+          "closed",
+          "after-action-recommended"
+        ],
+        "type": "string"
       },
       "ReviewProtocolKind": {
         "description": "Closed-with-vendor-extension review-protocol classification (governance §4.1 Protocol Definitions, §4.2 Protocol Combination; workflow-governance.md:248-260). Reserved literals: `independentFirst` (the reviewer's independent assessment MUST be recorded before any agent/upstream recommendation is accessible — §4.2 enforcement obligation); `considerOpposite` (the reviewer is required to consider the opposite outcome before settling); `calibratedConfidence` (the reviewer's confidence is calibrated against historical accuracy); `dualBlind` (two independent reviewers without cross-visibility); `unassisted` (the reviewer is not exposed to upstream recommendations). Vendor extensions MUST use an `^x-[a-z][a-z0-9-]*$` prefix per ADR 0082 D-12.",
@@ -10547,6 +11286,228 @@
           "draftRef"
         ],
         "type": "object"
+      },
+      "SubjectExportCanonicalResponse": {
+        "additionalProperties": false,
+        "description": "One ADR 0170 verified canonical Response included inside a filtered per-subject review export.",
+        "examples": [
+          {
+            "canonicalResponse": {
+              "$formspecResponse": "1.0",
+              "data": {
+                "declaredAmount": 42.5
+              },
+              "definitionUrl": "https://example.org/forms/org-report",
+              "definitionVersion": "1.0.0",
+              "id": "resp_01j9example0000000000000002",
+              "status": "completed"
+            },
+            "definitionUrl": "https://example.org/forms/org-report",
+            "definitionVersion": "1.0.0",
+            "responseHash": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+            "responseId": "resp_01j9example0000000000000002"
+          }
+        ],
+        "properties": {
+          "acceptedAt": {
+            "description": "Optional UTC RFC 3339 acceptance timestamp.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "canonicalResponse": {
+            "$ref": "#/components/schemas/AcceptedResponse",
+            "description": "Exact canonical Response JSON preserving ADR 0170 decimal numbers."
+          },
+          "definitionUrl": {
+            "description": "Exact Definition URL of the exported Response.",
+            "format": "uri",
+            "type": "string"
+          },
+          "definitionVersion": {
+            "description": "Exact Definition version of the exported Response.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "responseHash": {
+            "description": "Verified ADR 0170 SHA-256 handoff hash of the canonical Response.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "responseId": {
+            "description": "Verified filed Response identifier.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          }
+        },
+        "required": [
+          "responseId",
+          "responseHash",
+          "definitionUrl",
+          "definitionVersion",
+          "canonicalResponse"
+        ],
+        "type": "object"
+      },
+      "SubjectReopenRecord": {
+        "additionalProperties": false,
+        "description": "Tamper-evident record reopening exactly one child subject's pinned filing without blocking or disclosing sibling subjects.",
+        "examples": [
+          {
+            "caseLedgerId": "urn:wos:example_case_01jqrpd32jf8xtx9qxkkv3rqsc",
+            "originalResponseHash": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+            "originalResponseId": "resp_01j9example0000000000000002",
+            "outcomeUri": "https://example.org/outcomes/reopened",
+            "reason": "Correct numeric reconciliation discrepancy for org-b without holding back compliant siblings.",
+            "reopenId": "reopen-001",
+            "reopenedAt": "2026-12-03T12:10:00Z",
+            "reopenedBy": "actor:human:reviewer-1",
+            "status": "open",
+            "subject": {
+              "id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "keys": [
+                {
+                  "dataType": "string",
+                  "key": "org_id",
+                  "stringValue": "org-b"
+                },
+                {
+                  "dataType": "integer",
+                  "integerValue": 2025,
+                  "key": "period"
+                }
+              ],
+              "type": "urn:example:subject:org-period"
+            }
+          }
+        ],
+        "properties": {
+          "amendedAt": {
+            "description": "Optional UTC RFC 3339 timestamp when the amendment was linked.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "amendedBy": {
+            "$ref": "#/components/schemas/ActorRef",
+            "description": "Optional canonical actor URN that recorded the amendment linkage."
+          },
+          "amendedResponseHash": {
+            "description": "Optional ADR 0170 SHA-256 handoff hash of the linked amended Response.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "amendedResponseId": {
+            "description": "Optional identifier of the newly filed immutable amended Response linked to this reopen.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "caseLedgerId": {
+            "$ref": "#/components/schemas/WosResourceUrn",
+            "description": "Parent or owning WOS case ledger URN where the reopen was initiated."
+          },
+          "originalResponseHash": {
+            "description": "Verified ADR 0170 SHA-256 handoff hash of the original reopened Response.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "originalResponseId": {
+            "description": "Exact filed Response identifier reopened for this subject.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "outcomeUri": {
+            "description": "Optional deployment-configured reopen outcome URI recorded on the reopened decision record.",
+            "format": "uri",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "uri"
+            }
+          },
+          "provenanceRecordRef": {
+            "$ref": "#/components/schemas/WosResourceUrn",
+            "description": "Optional WOS case-ledger provenance record URN anchoring this reopen."
+          },
+          "reason": {
+            "description": "Human-readable justification for reopening this specific subject.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "prose"
+            }
+          },
+          "reopenId": {
+            "description": "Stable unique identifier for this isolated subject reopen.",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "reopenedAt": {
+            "description": "UTC RFC 3339 timestamp when the reopen took effect.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "reopenedBy": {
+            "$ref": "#/components/schemas/ActorRef",
+            "description": "Canonical actor URN that initiated the isolated reopen."
+          },
+          "status": {
+            "$ref": "#/components/schemas/SubjectReopenStatus",
+            "description": "Current status of this isolated reopen (`open`, `amended`, or `completed`)."
+          },
+          "subject": {
+            "$ref": "#/components/schemas/PinnedSubject",
+            "description": "Exact ADR 0172 subject identity isolated by this reopen."
+          },
+          "targetCaseLedgerId": {
+            "$ref": "#/components/schemas/WosResourceUrn",
+            "description": "Optional child WOS case ledger URN when the reopened child filing has its own scoped case."
+          }
+        },
+        "required": [
+          "reopenId",
+          "caseLedgerId",
+          "subject",
+          "originalResponseId",
+          "originalResponseHash",
+          "reason",
+          "status",
+          "reopenedAt",
+          "reopenedBy"
+        ],
+        "type": "object"
+      },
+      "SubjectReopenStatus": {
+        "description": "Closed lifecycle status of an isolated single-subject reopen record.",
+        "enum": [
+          "open",
+          "amended",
+          "completed"
+        ],
+        "examples": [
+          "open",
+          "amended",
+          "completed"
+        ],
+        "type": "string"
       },
       "Task": {
         "additionalProperties": false,
@@ -16961,6 +17922,1547 @@
         "x-max-request-bytes": 2097152
       }
     },
+    "/api/v1/cases/{case_id}/review-export": {
+      "post": {
+        "operationId": "case_subject_review_export",
+        "parameters": [
+          {
+            "description": "Case ledger identifier, bare or `urn:wos:`.",
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FilteredSubjectReviewExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilteredSubjectReviewExportResponse"
+                }
+              }
+            },
+            "description": "Sibling-isolated per-subject review export package.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid case ID or subject selector.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Caller lacks disposition read (or task read for canonical responses) authorization.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Case not found in scope.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Retained filing evidence failed ADR 0170 verification.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authorization or Source could not reach a decision.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "wos.case.read"
+            ]
+          }
+        ],
+        "summary": "Exports verified filings, dispositions, findings, and reopens strictly filtered to one subject.",
+        "tags": [
+          "review-memos"
+        ],
+        "x-access": {
+          "detail": [
+            "wos.case.read"
+          ],
+          "kind": "scope"
+        },
+        "x-max-request-bytes": 16384
+      }
+    },
+    "/api/v1/cases/{case_id}/review-memos": {
+      "get": {
+        "operationId": "case_review_memos_list",
+        "parameters": [
+          {
+            "description": "Case ledger identifier, bare or `urn:wos:`.",
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseReviewMemoResponse"
+                }
+              }
+            },
+            "description": "Authorized multi-round review memo findings.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Case identifier is malformed.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Caller lacks disposition read authorization.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Case not found in scope.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Retained parent filing failed ADR 0170 verification.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authorization could not reach a decision.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "wos.case.read"
+            ]
+          }
+        ],
+        "summary": "Authorized listing of multi-round review memo finding threads for one case.",
+        "tags": [
+          "review-memos"
+        ],
+        "x-access": {
+          "detail": [
+            "wos.case.read"
+          ],
+          "kind": "scope"
+        }
+      }
+    },
+    "/api/v1/cases/{case_id}/review-memos/findings": {
+      "post": {
+        "operationId": "case_review_finding_create",
+        "parameters": [
+          {
+            "description": "Case ledger identifier, bare or `urn:wos:`.",
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque token; keep its exact bytes across retries of the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReviewFindingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewFinding"
+                }
+              }
+            },
+            "description": "Round 1 action-required finding created.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid finding payload or missing Idempotency-Key.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Caller lacks case event append authorization.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Case or referenced filing not found in scope.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Filing hash mismatch, subject mismatch, or best-and-final lock conflict.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authorization could not reach a decision.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "wos.case.events.append"
+            ]
+          }
+        ],
+        "summary": "Opens a new Round 1 action-required review finding anchored to an immutable filed Response.",
+        "tags": [
+          "review-memos"
+        ],
+        "x-access": {
+          "detail": [
+            "wos.case.events.append"
+          ],
+          "kind": "scope"
+        },
+        "x-max-request-bytes": 65536
+      }
+    },
+    "/api/v1/cases/{case_id}/review-memos/findings/{finding_id}/entries": {
+      "post": {
+        "operationId": "case_review_finding_entry_append",
+        "parameters": [
+          {
+            "description": "Case ledger identifier, bare or `urn:wos:`.",
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Stable review finding identifier within the case.",
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque token; keep its exact bytes across retries of the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppendReviewEntryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewFinding"
+                }
+              }
+            },
+            "description": "Updated multi-round review finding.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid entry payload or missing Idempotency-Key.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Caller lacks case event append authorization.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Case or finding not found in scope.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Finding is resolved, maxRounds exceeded, or filing is locked best-and-final.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authorization could not reach a decision.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "wos.case.events.append"
+            ]
+          }
+        ],
+        "summary": "Appends a respondent response or reviewer follow-up round entry to an open finding thread.",
+        "tags": [
+          "review-memos"
+        ],
+        "x-access": {
+          "detail": [
+            "wos.case.events.append"
+          ],
+          "kind": "scope"
+        },
+        "x-max-request-bytes": 65536
+      }
+    },
+    "/api/v1/cases/{case_id}/review-memos/findings/{finding_id}/resolve": {
+      "post": {
+        "operationId": "case_review_finding_resolve",
+        "parameters": [
+          {
+            "description": "Case ledger identifier, bare or `urn:wos:`.",
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Stable review finding identifier within the case.",
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque token; keep its exact bytes across retries of the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveReviewFindingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewFinding"
+                }
+              }
+            },
+            "description": "Updated review finding status.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid resolution payload or missing Idempotency-Key.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Caller lacks case event append authorization.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Case or finding not found in scope.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Filing is locked best-and-final and cannot reopen finding.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authorization could not reach a decision.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "wos.case.events.append"
+            ]
+          }
+        ],
+        "summary": "Transitions a review finding to `closed`, `after-action-recommended`, or `open`.",
+        "tags": [
+          "review-memos"
+        ],
+        "x-access": {
+          "detail": [
+            "wos.case.events.append"
+          ],
+          "kind": "scope"
+        },
+        "x-max-request-bytes": 65536
+      }
+    },
+    "/api/v1/cases/{case_id}/subject-reopens": {
+      "get": {
+        "operationId": "case_subject_reopens_list",
+        "parameters": [
+          {
+            "description": "Case ledger identifier, bare or `urn:wos:`.",
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseSubjectReopensResponse"
+                }
+              }
+            },
+            "description": "Authorized isolated subject reopen records.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Case identifier is malformed.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Caller lacks disposition read authorization.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Case not found in scope.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Retained parent filing failed ADR 0170 verification.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authorization could not reach a decision.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "wos.case.read"
+            ]
+          }
+        ],
+        "summary": "Lists isolated single-subject reopen records associated with a case.",
+        "tags": [
+          "review-memos"
+        ],
+        "x-access": {
+          "detail": [
+            "wos.case.read"
+          ],
+          "kind": "scope"
+        }
+      },
+      "post": {
+        "operationId": "case_subject_reopen_create",
+        "parameters": [
+          {
+            "description": "Case ledger identifier, bare or `urn:wos:`.",
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque token; keep its exact bytes across retries of the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSubjectReopenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectReopenRecord"
+                }
+              }
+            },
+            "description": "Isolated single-subject reopen recorded.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid reopen payload, unconfigured outcome URI, or missing Idempotency-Key.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Caller lacks case event append authorization.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Case or referenced subject filing not found in scope.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Filing hash/subject mismatch or best-and-final lock conflict.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authorization could not reach a decision.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "wos.case.events.append"
+            ]
+          }
+        ],
+        "summary": "Initiates an isolated reopen for one child subject without blocking or disclosing siblings.",
+        "tags": [
+          "review-memos"
+        ],
+        "x-access": {
+          "detail": [
+            "wos.case.events.append"
+          ],
+          "kind": "scope"
+        },
+        "x-max-request-bytes": 65536
+      }
+    },
+    "/api/v1/cases/{case_id}/subject-reopens/{reopen_id}/amendment": {
+      "post": {
+        "operationId": "case_subject_reopen_amendment_record",
+        "parameters": [
+          {
+            "description": "Case ledger identifier, bare or `urn:wos:`.",
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Stable isolated subject reopen identifier within the case.",
+            "in": "path",
+            "name": "reopen_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque token; keep its exact bytes across retries of the same request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordSubjectAmendmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectReopenRecord"
+                }
+              }
+            },
+            "description": "Updated isolated subject reopen with linked amendment.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid amendment payload or missing Idempotency-Key.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Caller lacks case event append authorization.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Case or reopen record not found in scope.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Reopen closed, subject/hash mismatch, or best-and-final lock conflict.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authorization could not reach a decision.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [
+              "wos.case.events.append"
+            ]
+          }
+        ],
+        "summary": "Links an immutable amended filed Response to an open isolated single-subject reopen record.",
+        "tags": [
+          "review-memos"
+        ],
+        "x-access": {
+          "detail": [
+            "wos.case.events.append"
+          ],
+          "kind": "scope"
+        },
+        "x-max-request-bytes": 65536
+      }
+    },
     "/api/v1/completion-exports": {
       "post": {
         "operationId": "requestCompletionExport",
@@ -20932,6 +23434,10 @@
     {
       "description": "Authorized review disposition outcomes and decision-record comments keyed by exact filing identity (ADR 0170 / ADR 0172).",
       "name": "review-dispositions"
+    },
+    {
+      "description": "Multi-round per-item review memo finding threads, isolated single-subject reopens, and filtered per-subject review exports (ADR 0170 / ADR 0172).",
+      "name": "review-memos"
     }
   ]
 }

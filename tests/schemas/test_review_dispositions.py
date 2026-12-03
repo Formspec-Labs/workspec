@@ -26,7 +26,14 @@ VALID_HASH = "sha256:" + "a" * 64
 
 @pytest.mark.parametrize(
     "state",
-    ["returned", "accepted", "closed-without-acceptance", "reopened"],
+    [
+        "returned",
+        "accepted",
+        "accepted-with-comments",
+        "best-and-final",
+        "closed-without-acceptance",
+        "reopened",
+    ],
 )
 def test_mapped_canonical_disposition_states_validate(state):
     DISPOSITION_VALIDATOR.validate(
