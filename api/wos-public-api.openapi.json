@@ -7874,6 +7874,100 @@
           }
         ]
       },
+      "NotificationDeliveryChannel": {
+        "description": "Delivery channel recorded for a durable outbox notification.",
+        "enum": [
+          "in-app",
+          "email",
+          "sms",
+          "push"
+        ],
+        "examples": [
+          "in-app",
+          "email"
+        ],
+        "type": "string"
+      },
+      "NotificationDeliveryState": {
+        "description": "Truthful durable outbox delivery state for a notification.",
+        "enum": [
+          "queued",
+          "in-progress",
+          "retrying",
+          "delivered",
+          "failed",
+          "suppressed"
+        ],
+        "examples": [
+          "queued",
+          "delivered",
+          "retrying",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "NotificationDeliveryStatus": {
+        "additionalProperties": false,
+        "description": "Truthful durable outbox delivery status and failure visibility for a notification.",
+        "properties": {
+          "attemptCount": {
+            "description": "Number of completed delivery attempts recorded by the outbox worker.",
+            "examples": [
+              1
+            ],
+            "minimum": 0,
+            "type": "integer"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/NotificationDeliveryChannel",
+            "description": "Delivery channel used for this outbox notification."
+          },
+          "deliveredAt": {
+            "description": "UTC RFC 3339 timestamp when delivery succeeded.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "lastAttemptAt": {
+            "description": "UTC RFC 3339 timestamp of the most recent delivery attempt.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "lastError": {
+            "description": "Redacted diagnostic error message from the most recent failed delivery attempt.",
+            "minLength": 1,
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "prose"
+            }
+          },
+          "nextAttemptAt": {
+            "description": "UTC RFC 3339 timestamp when the next retry attempt is scheduled.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "outboxJobId": {
+            "description": "Stable opaque identifier of the durable outbox record backing this notification.",
+            "examples": [
+              "outbox_01jqrpd32jf8xtx9qxkkv3rqsc"
+            ],
+            "minLength": 1,
+            "type": "string",
+            "x-wos": {
+              "openStringKind": "identifier"
+            }
+          },
+          "state": {
+            "$ref": "#/components/schemas/NotificationDeliveryState",
+            "description": "Current truthful outbox delivery state."
+          }
+        },
+        "required": [
+          "state",
+          "channel",
+          "attemptCount"
+        ],
+        "type": "object"
+      },
       "NotificationFeedOptionsCursor": {
         "description": "Opaque resume token returned by the previous page.",
         "minLength": 1,
@@ -11172,6 +11266,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "delivery": {
+            "$ref": "#/components/schemas/NotificationDeliveryStatus",
+            "description": "Optional durable outbox delivery status and failure visibility for this notification."
+          },
           "expiresAt": {
             "description": "UTC RFC 3339 expiry timestamp or the literal never for non-expiring notifications.",
             "examples": [
@@ -11260,7 +11358,12 @@
               "appeal-filed",
               "assignment",
               "escalation",
+              "filing-accepted",
+              "filing-reopened",
+              "filing-returned",
+              "filing-submitted",
               "hold-expired",
+              "official-designated",
               "review-activated",
               "sla-breach",
               "sla-warning",

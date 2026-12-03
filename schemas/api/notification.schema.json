@@ -8,6 +8,9 @@
       "$ref": "#/$defs/Notification"
     },
     {
+      "$ref": "#/$defs/NotificationDeliveryStatus"
+    },
+    {
       "$ref": "#/$defs/NotificationPage"
     },
     {
@@ -30,7 +33,12 @@
             "assignment",
             "bundle-completed",
             "escalation",
+            "filing-accepted",
+            "filing-reopened",
+            "filing-returned",
+            "filing-submitted",
             "hold-expired",
+            "official-designated",
             "review-activated",
             "sla-breach",
             "sla-warning",
@@ -42,11 +50,108 @@
           "pattern": "^x-[a-z][a-z0-9-]*$"
         }
       ],
-      "description": "Closed notification event family with vendor-prefixed extension literals. `adverse-decision` is emitted when a case reaches an adverse-determination outcome requiring notice and appeal-window activation. Severity SHOULD be critical. The carrying `Notification.processId` points at the case. `appeal-filed` is emitted when an appeal is filed against a case determination. Severity SHOULD be warning. The carrying `Notification.processId` points at the originating case. `bundle-completed` is a retained arm for the retired case-export resource and is not emitted by the current server. Its Notification.bundleId remains REQUIRED on that arm; it does not identify an entry in the loaded-workflow catalog.",
+      "description": "Closed notification event family with vendor-prefixed extension literals. `adverse-decision` is emitted when a case reaches an adverse-determination outcome requiring notice and appeal-window activation. Severity SHOULD be critical. The carrying `Notification.processId` points at the case. `appeal-filed` is emitted when an appeal is filed against a case determination. Severity SHOULD be warning. The carrying `Notification.processId` points at the originating case. `filing-submitted`, `filing-returned`, `filing-accepted`, `filing-reopened`, and `official-designated` are emitted via durable outbox on filing submission, review disposition, and governance designation transitions. `bundle-completed` is a retained arm for the retired case-export resource and is not emitted by the current server. Its Notification.bundleId remains REQUIRED on that arm; it does not identify an entry in the loaded-workflow catalog.",
       "examples": [
         "assignment",
+        "filing-submitted",
+        "filing-returned",
+        "filing-accepted",
         "bundle-completed"
       ]
+    },
+    "NotificationDeliveryState": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "in-progress",
+        "retrying",
+        "delivered",
+        "failed",
+        "suppressed"
+      ],
+      "description": "Truthful durable outbox delivery state for a notification.",
+      "examples": [
+        "queued",
+        "delivered",
+        "retrying",
+        "failed"
+      ]
+    },
+    "NotificationDeliveryChannel": {
+      "type": "string",
+      "enum": [
+        "in-app",
+        "email",
+        "sms",
+        "push"
+      ],
+      "description": "Delivery channel recorded for a durable outbox notification.",
+      "examples": [
+        "in-app",
+        "email"
+      ]
+    },
+    "NotificationDeliveryStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Truthful durable outbox delivery status and failure visibility for a notification.",
+      "required": [
+        "state",
+        "channel",
+        "attemptCount"
+      ],
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/NotificationDeliveryState",
+          "description": "Current truthful outbox delivery state."
+        },
+        "channel": {
+          "$ref": "#/$defs/NotificationDeliveryChannel",
+          "description": "Delivery channel used for this outbox notification."
+        },
+        "outboxJobId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Stable opaque identifier of the durable outbox record backing this notification.",
+          "x-wos": {
+            "openStringKind": "identifier"
+          },
+          "examples": [
+            "outbox_01jqrpd32jf8xtx9qxkkv3rqsc"
+          ]
+        },
+        "attemptCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of completed delivery attempts recorded by the outbox worker.",
+          "examples": [
+            1
+          ]
+        },
+        "lastAttemptAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339 timestamp of the most recent delivery attempt."
+        },
+        "nextAttemptAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339 timestamp when the next retry attempt is scheduled."
+        },
+        "deliveredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC RFC 3339 timestamp when delivery succeeded."
+        },
+        "lastError": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Redacted diagnostic error message from the most recent failed delivery attempt.",
+          "x-wos": {
+            "openStringKind": "prose"
+          }
+        }
+      }
     },
     "NotificationSeverity": {
       "enum": [
@@ -384,6 +489,10 @@
         "action": {
           "$ref": "#/$defs/NotificationAction",
           "description": "Primary action the client can expose for this notification."
+        },
+        "delivery": {
+          "$ref": "#/$defs/NotificationDeliveryStatus",
+          "description": "Optional durable outbox delivery status and failure visibility for this notification."
         }
       }
     },
@@ -395,7 +504,12 @@
             "appeal-filed",
             "assignment",
             "escalation",
+            "filing-accepted",
+            "filing-reopened",
+            "filing-returned",
+            "filing-submitted",
             "hold-expired",
+            "official-designated",
             "review-activated",
             "sla-breach",
             "sla-warning",
