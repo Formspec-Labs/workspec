@@ -16,7 +16,9 @@ This contract provides an authorized, domain-neutral read surface for querying W
 
 All models live in [`api/review-dispositions.schema.json`](../../schemas/api/review-dispositions.schema.json) (`https://schemas.formspec.io/wos-api/review-dispositions/v1`) and are closed (`additionalProperties: false`):
 
-- `CanonicalDispositionState`: closed enum of canonical surface disposition postures (`returned`, `accepted`, `closed-without-acceptance`, `reopened`).
+- `CanonicalDispositionState`: closed enum of canonical surface disposition postures (`returned`, `accepted`, `accepted-with-comments`, `best-and-final`, `closed-without-acceptance`, `reopened`).
+  - `accepted-with-comments`: terminal acceptance posture recording advisory or after-action reviewer comments alongside an accepted filing without blocking compliant sibling subjects.
+  - `best-and-final`: terminal locked review determination refusing further respondent revisions, new action-required review rounds, or unilateral reopens unless superseded by an authorized governance override.
 - `DispositionMappingStatus`: closed enum reporting whether the deployment configuration mapped the recorded `outcomeUri` (`mapped`) or left it unmapped (`unmapped`).
 - `DispositionSourceKind`: closed enum distinguishing native WOS decision records (`decision-record`) from scoped imported determinations (`imported-determination`).
 - `DispositionFilingKey`: `{ responseId, responseHash }` exact filing identity (`responseHash` matches `^sha256:[0-9a-f]{64}$`).
@@ -28,7 +30,7 @@ All models live in [`api/review-dispositions.schema.json`](../../schemas/api/rev
 
 ## Mapping and Precedence Rules
 
-1. **Deployment-configured outcome URI mapping**: Deployments supply an explicit mapping from their WOS outcome URIs to `CanonicalDispositionState` (`returned`, `accepted`, `closed-without-acceptance`, `reopened`). Servers MUST NOT hard-code program- or domain-specific outcome URIs or reviewer role vocabularies.
+1. **Deployment-configured outcome URI mapping**: Deployments supply an explicit mapping from their WOS outcome URIs to `CanonicalDispositionState` (`returned`, `accepted`, `accepted-with-comments`, `best-and-final`, `closed-without-acceptance`, `reopened`). Servers MUST NOT hard-code program- or domain-specific outcome URIs or reviewer role vocabularies.
 2. **Unmapped outcome URIs**: When a verified filing has a recorded `outcomeUri` absent from deployment mapping configuration, the server MUST preserve `outcomeUri`, set `mappingStatus: "unmapped"`, and omit `state`. Unmapped outcomes are never silently guessed or coerced into a canonical state.
 3. **Latest disposition per exact filing**: When a filing has multiple sequential decision-record entries (for example, `reopened` or `returned` recorded after an earlier `accepted` entry on the same filing), the latest chronological disposition for that `{responseId, responseHash}` wins. Dispositions on a newer filing (`responseId_2`) never overwrite the verified disposition on an older accepted filing (`responseId_1`).
 4. **Authorized decision-record comments**: Comments are read solely from the authorized decision record or imported determination associated with the verified `{responseId, responseHash}`. When `includeComments` is `false`, `comments` is returned as an empty array.
